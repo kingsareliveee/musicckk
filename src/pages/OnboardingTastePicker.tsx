@@ -16,6 +16,7 @@ import { useAuth } from "../hooks/useAuth";
 import { supabase } from "../lib/supabase";
 import toast from "react-hot-toast";
 import { searchArtists } from "../lib/jiosaavn";
+import { getOptimizedImageUrl } from "../utils/imageOptimizer";
 
 interface Artist {
   name: string;
@@ -23,6 +24,21 @@ interface Artist {
   language: string;
   image: string;
 }
+
+const GENRE_PICKS = [
+  "Bollywood",
+  "Punjabi",
+  "Pop",
+  "Hip-Hop",
+  "Desi Hip-Hop",
+  "Indie",
+  "R&B",
+  "Lofi",
+  "Sufi",
+  "Electronic",
+  "Rock",
+  "Tamil",
+];
 
 const ARTIST_SEEDS: Artist[] = [
   {
@@ -112,6 +128,7 @@ export const OnboardingTastePicker: React.FC<{ onComplete: () => void }> = ({
   const [step, setStep] = useState(1);
   const [displayName, setDisplayName] = useState("");
   const [selectedArtists, setSelectedArtists] = useState<Artist[]>([]);
+  const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const [selectedLanguage, setSelectedLanguage] = useState("English");
   
   // Playback Preferences
@@ -178,13 +195,19 @@ export const OnboardingTastePicker: React.FC<{ onComplete: () => void }> = ({
     }
   };
 
+  const toggleSelectGenre = (genre: string) => {
+    setSelectedGenres((prev) =>
+      prev.includes(genre) ? prev.filter((g) => g !== genre) : [...prev, genre]
+    );
+  };
+
   const nextStep = () => {
     if (step === 1 && !displayName.trim()) {
       toast.error("Please enter a display name");
       return;
     }
-    if (step === 2 && selectedArtists.length < 3) {
-      toast.error("Please select at least 3 artists");
+    if (step === 2 && selectedArtists.length + selectedGenres.length < 3) {
+      toast.error("Please pick at least 3 favorite artists or genres");
       return;
     }
     setStep(step + 1);
@@ -221,18 +244,31 @@ export const OnboardingTastePicker: React.FC<{ onComplete: () => void }> = ({
         console.error("Profile onboarding flag upsert error:", pErr);
       }
 
-      // 3. Save Artist Preferences
-      const artistPayload = selectedArtists.map((a) => ({
-        user_id: user.id,
-        artist_name: a.name,
-        score: 1,
-      }));
-      const { error: artistError } = await supabase
-        .from("artist_preferences")
-        .upsert(artistPayload, { onConflict: 'user_id,artist_name' });
+      // 3. Save Artist & Genre Preferences
+      const artistPayload = [
+        ...selectedArtists.map((a) => ({
+          user_id: user.id,
+          artist_name: a.name,
+          genre: a.genre || selectedGenres[0] || null,
+          language: a.language || selectedLanguage,
+          score: 2,
+        })),
+        ...selectedGenres.map((g) => ({
+          user_id: user.id,
+          artist_name: `genre:${g}`,
+          genre: g,
+          language: selectedLanguage,
+          score: 2,
+        })),
+      ];
+      if (artistPayload.length > 0) {
+        const { error: artistError } = await supabase
+          .from("artist_preferences")
+          .upsert(artistPayload, { onConflict: "user_id,artist_name" });
 
-      if (artistError) {
-        console.error("Artist preferences save error:", artistError);
+        if (artistError) {
+          console.error("Artist preferences save error:", artistError);
+        }
       }
 
       // 4. Save User Settings
@@ -250,10 +286,13 @@ export const OnboardingTastePicker: React.FC<{ onComplete: () => void }> = ({
 
       // Store preferences and permanent completion flag in localStorage
       try {
-        localStorage.setItem(`musick-onboarding-completed-${user.id}`, 'true');
-        localStorage.setItem('musick-explicit-content', String(explicitContent));
-        localStorage.setItem('musick-hq-audio', String(highQuality));
-        localStorage.setItem('musick-pref-artists', selectedArtists.map(a => a.name).join(','));
+        localStorage.setItem(`musick-onboarding-completed-${user.id}`, "true");
+        localStorage.setItem("musick-explicit-content", String(explicitContent));
+        localStorage.setItem("musick-hq-audio", String(highQuality));
+        localStorage.setItem("musick-pref-artists", selectedArtists.map((a) => a.name).join(","));
+        localStorage.setItem("musick-pref-genres", selectedGenres.join(","));
+        localStorage.setItem("musick-pref-genre", selectedGenres[0] || selectedArtists[0]?.genre || "Pop");
+        localStorage.setItem("musick-pref-lang", selectedLanguage);
       } catch {}
 
       toast.success("Welcome to Musick!");
@@ -351,10 +390,31 @@ export const OnboardingTastePicker: React.FC<{ onComplete: () => void }> = ({
               <div className="inline-flex p-4 rounded-full bg-white/5 border border-white/10 text-[#7CFF5B]">
                 <Music className="w-8 h-8" />
               </div>
-              <h2 className="text-3xl font-extrabold font-display">Your favorite artists</h2>
+              <h2 className="text-3xl font-extrabold font-display">Your favorite artists or genres</h2>
               <p className="text-white/60 text-sm max-w-md mx-auto">
-                Select at least <span className="text-[#7CFF5B] font-bold">3 artists</span> to personalize your home feed.
+                Pick at least <span className="text-[#7CFF5B] font-bold">3 artists or genres</span> ({selectedArtists.length + selectedGenres.length}/3 selected) to personalize your AI recommendations.
               </p>
+
+              {/* Genre Picks */}
+              <div className="flex flex-wrap justify-center gap-2 max-w-lg mx-auto">
+                {GENRE_PICKS.map((genre) => {
+                  const isSelected = selectedGenres.includes(genre);
+                  return (
+                    <button
+                      key={genre}
+                      type="button"
+                      onClick={() => toggleSelectGenre(genre)}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-all ${
+                        isSelected
+                          ? "bg-[#7CFF5B] text-black border-[#7CFF5B]"
+                          : "bg-white/5 text-white/75 border-white/10 hover:bg-white/10"
+                      }`}
+                    >
+                      {genre}
+                    </button>
+                  );
+                })}
+              </div>
 
               {/* Search Bar */}
               <div className="max-w-md mx-auto relative">
@@ -386,8 +446,10 @@ export const OnboardingTastePicker: React.FC<{ onComplete: () => void }> = ({
                       }`}
                     >
                       <img
-                        src={artist.image}
+                        src={getOptimizedImageUrl(artist.image, "sm")}
                         alt={artist.name}
+                        loading="lazy"
+                        decoding="async"
                         className="w-16 h-16 rounded-full object-cover border border-white/10"
                       />
                       <span className="text-xs font-semibold text-center line-clamp-1">

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Play, Pause, SkipBack, SkipForward, Heart,
@@ -9,8 +9,12 @@ import { motion, AnimatePresence } from "framer-motion";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useLikedSongs } from "../hooks/useLikedSongs";
 import { extractDominantColor, applyAmbientColor } from "../utils/colorExtractor";
-import { NowPlayingPanel } from "./NowPlayingPanel";
 import { InteractiveSeekBar } from "./InteractiveSeekBar";
+import { getOptimizedImageUrl } from "../utils/imageOptimizer";
+
+const NowPlayingPanel = lazy(() =>
+  import("./NowPlayingPanel").then((m) => ({ default: m.NowPlayingPanel }))
+);
 
 
 /**
@@ -66,10 +70,14 @@ export const BottomPlayer: React.FC = () => {
 
   return (
     <>
-      <NowPlayingPanel
-        isOpen={showNowPlaying}
-        onClose={() => setShowNowPlaying(false)}
-      />
+      {showNowPlaying && (
+        <Suspense fallback={null}>
+          <NowPlayingPanel
+            isOpen={showNowPlaying}
+            onClose={() => setShowNowPlaying(false)}
+          />
+        </Suspense>
+      )}
 
       <motion.div
         initial={{ y: 20, opacity: 0 }}
@@ -114,9 +122,10 @@ export const BottomPlayer: React.FC = () => {
                 <AnimatePresence mode="wait">
                   <motion.img
                     key={currentSong.videoId}
-                    src={currentSong.thumbnail}
+                    src={getOptimizedImageUrl(currentSong.thumbnail, "sm")}
                     alt={currentSong.title}
                     className="w-full h-full object-cover"
+                    decoding="async"
                     initial={{ opacity: 0, scale: 1.1 }}
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0 }}

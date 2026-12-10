@@ -1,9 +1,20 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://gsrxhkuqskxxtzdtjigq.supabase.co';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_mCWnwMpQEP65vkXIj7UNqg_48-gMPnl';
+const rawSupabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim();
+const rawSupabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+if (!rawSupabaseUrl || !rawSupabaseAnonKey) {
+  console.error(
+    '[Supabase] Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY environment variable.'
+  );
+}
+
+export const SUPABASE_URL = (rawSupabaseUrl || '').replace(/\/+$/, '');
+
+export const supabase = createClient(
+  SUPABASE_URL || 'https://missing-vite-supabase-url.invalid',
+  rawSupabaseAnonKey || 'missing-anon-key'
+);
 
 export type Json =
   | string

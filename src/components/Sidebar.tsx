@@ -1,13 +1,17 @@
-import React, { useState } from "react";
+import React, { useState, lazy, Suspense } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { Home, Search, Library, LogIn, LogOut, Plus, Music, Settings } from "lucide-react";
 import { motion } from "framer-motion";
 import { cn } from "../utils/cn";
 import { useAuth } from "../hooks/useAuth";
 import { usePlaylists } from "../hooks/usePlaylists";
-import { CreatePlaylistModal } from "./CreatePlaylistModal";
 import { useTheme, THEMES, type ThemeKey } from "../contexts/ThemeContext";
 import { InstallAppButton } from "./InstallAppButton";
+import { getOptimizedImageUrl } from "../utils/imageOptimizer";
+
+const CreatePlaylistModal = lazy(() =>
+  import("./CreatePlaylistModal").then((m) => ({ default: m.CreatePlaylistModal }))
+);
 
 export const Sidebar: React.FC = () => {
   const navigate = useNavigate();
@@ -106,9 +110,11 @@ export const Sidebar: React.FC = () => {
               >
                 {playlist.songs && playlist.songs.length > 0 ? (
                   <img
-                    src={playlist.songs[0].thumbnail}
+                    src={getOptimizedImageUrl(playlist.songs[0].thumbnail, "sm")}
                     alt={playlist.name}
                     className="w-full h-full object-cover"
+                    loading="lazy"
+                    decoding="async"
                   />
                 ) : (
                   <Music className="w-4 h-4 text-white/30 m-2" />
@@ -216,7 +222,11 @@ export const Sidebar: React.FC = () => {
         </div>
       </div>
 
-      <CreatePlaylistModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} />
+      {isModalOpen && (
+        <Suspense fallback={null}>
+          <CreatePlaylistModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 };

@@ -107,12 +107,42 @@ function normalizeSong(item: JioSongItem): Song {
 }
 
 async function fetchJson(path: string): Promise<unknown> {
-  const res = await fetch(`${JIOSAAVN_BASE_URL}${path}`);
-  if (!res.ok) {
-    throw new Error(`JioSaavn API request failed: ${res.status}`);
+  const now = Date.now();
+  const cached = apiResponseCache.get(path);
+  if (cached && now - cached.timestamp < API_CACHE_TTL_MS) {
+    return cached.data;
   }
-  return res.json();
+
+  const existingInFlight = apiInFlightRequests.get(path);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
+  const req = (async () => {
+    const res = await fetch(`${JIOSAAVN_BASE_URL}${path}`);
+    if (!res.ok) {
+      throw new Error(`JioSaavn API request failed: ${res.status}`);
+    }
+    const data = await res.json();
+    apiResponseCache.set(path, { timestamp: Date.now(), data });
+    if (apiResponseCache.size > 150) {
+      const oldestKey = apiResponseCache.keys().next().value;
+      if (oldestKey) apiResponseCache.delete(oldestKey);
+    }
+    return data;
+  })();
+
+  apiInFlightRequests.set(path, req);
+  try {
+    return await req;
+  } finally {
+    apiInFlightRequests.delete(path);
+  }
 }
+
+const API_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const apiResponseCache = new Map<string, { timestamp: number; data: unknown }>();
+const apiInFlightRequests = new Map<string, Promise<unknown>>();
 
 export async function searchSongs(query: string, limit = 15): Promise<Song[]> {
   const data = await fetchJson(
@@ -197,16 +227,7 @@ export async function searchAll(query: string): Promise<{
 export async function getSongById(id: string): Promise<Song | null> {
   if (!id) return null;
 
-  // 1. Check if song is already in Zustand player store
-  try {
-    const { usePlayerStore } = await import("../store/usePlayerStore");
-    const storeSong = usePlayerStore.getState().currentSong;
-    if (storeSong && (storeSong.videoId === id || (storeSong as any).id === id)) {
-      return storeSong;
-    }
-  } catch {}
-
-  // 2. Try primary endpoint: /api/songs?id=...
+  // 1. Try primary endpoint: /api/songs?id=...
   try {
     const data = await fetchJson(`/api/songs?id=${encodeURIComponent(id)}`);
     const results = extractResults(data) as JioSongItem[];
@@ -219,7 +240,7 @@ export async function getSongById(id: string): Promise<Song | null> {
       return normalizeSong(single as JioSongItem);
     }
   } catch {
-    // 3. Fallback: try /api/songs?ids=... if primary endpoint returned 400
+    // 2. Fallback: try /api/songs?ids=... if primary endpoint returned error
     try {
       const data = await fetchJson(`/api/songs?ids=${encodeURIComponent(id)}`);
       const results = extractResults(data) as JioSongItem[];
@@ -265,65 +286,187 @@ export async function getPlaylistById(id: string): Promise<{
   };
 }
 
-export async function getPopularSongs(): Promise<Song[]> {
+/**
+ * Fetch songs belonging to an album.
+ */
+export async function getAlbumSongs(albumName: string, artistName?: string): Promise<Song[]> {
+  if (!albumName || !albumName.trim()) return [];
+
+  const cleanAlbum = albumName.replace(/\s*\(official.*?\)\s*/gi, "").trim();
+  const cleanArtist = artistName ? artistName.split(/,|feat\.|ft\.|&/i)[0].trim() : "";
+
   try {
-    // 1. Fetch official Top 50 Chart Playlists from API
-    const chartPlaylists = await searchPlaylists("India Superhits Top 50", 3);
-    let songsList: Song[] = [];
+    const query = cleanArtist ? `${cleanAlbum} ${cleanArtist}` : cleanAlbum;
+    const albumSearch = await fetchJson(`/api/search/albums?query=${encodeURIComponent(query)}&limit=3`);
+    const results = extractResults(albumSearch) as any[];
 
-    if (chartPlaylists.length > 0) {
-      const topChartDetails = await getPlaylistById(chartPlaylists[0].id);
-      if (topChartDetails?.songs?.length > 0) {
-        songsList = topChartDetails.songs;
-      }
+    if (results && results.length > 0 && results[0]?.id) {
+      const albumData = await fetchJson(`/api/albums?id=${encodeURIComponent(results[0].id)}`);
+      const payload = albumData as { data?: any };
+      const candidate = payload.data || albumData;
+      const songsRaw = Array.isArray(candidate?.songs)
+        ? candidate.songs
+        : Array.isArray(candidate?.list)
+        ? candidate.list
+        : [];
+
+      const parsed = songsRaw.map(normalizeSong).filter((s: Song) => s.videoId);
+      if (parsed.length > 0) return parsed;
     }
+  } catch {}
 
-    // 2. Direct official chart ID fallback if needed
-    if (songsList.length < 10) {
-      const fallbackChart = await getPlaylistById("1134543272");
-      if (fallbackChart?.songs?.length > 0) {
-        songsList = [...songsList, ...fallbackChart.songs];
-      }
-    }
-
-    // 3. Fallback: pull from Punjabi / English top charts
-    if (songsList.length < 10) {
-      const extraCharts = await Promise.all([
-        searchPlaylists("Top 50 Punjabi", 1),
-        searchPlaylists("Top 50 English", 1),
-      ]);
-      const extraPlaylists = extraCharts.flat();
-      for (const pl of extraPlaylists) {
-        if (pl?.id) {
-          const detail = await getPlaylistById(pl.id);
-          if (detail?.songs) songsList.push(...detail.songs);
-        }
-      }
-    }
-
-    // 4. Deduplicate and clean titles
-    const seen = new Set<string>();
-    const unique: Song[] = [];
-
-    for (const song of songsList) {
-      if (!song.videoId || seen.has(song.videoId)) continue;
-      seen.add(song.videoId);
-
-      const cleanedTitle = song.title
-        .replace(/\s*\(official.*?\)\s*/gi, "")
-        .replace(/\s*\[official.*?\]\s*/gi, "")
-        .replace(/^trending\s*[:-]?\s*/gi, "")
-        .trim();
-
-      unique.push({ ...song, title: cleanedTitle || song.title });
-      if (unique.length >= 20) break;
-    }
-
-    return unique;
-  } catch (err) {
-    console.error("Failed to fetch popular chart songs:", err);
+  // Fallback: search songs by album
+  try {
+    const songs = await searchSongs(`${cleanAlbum} songs`, 10);
+    return songs.filter(
+      (s) => s.album && s.album.toLowerCase().includes(cleanAlbum.toLowerCase())
+    );
+  } catch {
     return [];
   }
+}
+
+// ── POPULAR SONGS CACHING (TTL: 20 minutes) ───────────────────────────
+const POPULAR_CACHE_KEY = "musick_popular_songs_cache_v2";
+const POPULAR_CACHE_TTL = 20 * 60 * 1000; // 20 minutes
+
+let memoryPopularCache: { timestamp: number; songs: Song[] } | null = null;
+let inFlightPopularRequest: Promise<Song[]> | null = null;
+
+export async function getPopularSongs(forceRefresh = false): Promise<Song[]> {
+  const now = Date.now();
+
+  // 1. Check in-memory cache
+  if (
+    !forceRefresh &&
+    memoryPopularCache &&
+    now - memoryPopularCache.timestamp < POPULAR_CACHE_TTL &&
+    memoryPopularCache.songs.length > 0
+  ) {
+    return memoryPopularCache.songs;
+  }
+
+  // 2. Check localStorage cache
+  if (!forceRefresh) {
+    try {
+      const stored = localStorage.getItem(POPULAR_CACHE_KEY);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (
+          parsed &&
+          typeof parsed.timestamp === "number" &&
+          Array.isArray(parsed.songs) &&
+          parsed.songs.length > 0
+        ) {
+          if (now - parsed.timestamp < POPULAR_CACHE_TTL) {
+            memoryPopularCache = parsed;
+            return parsed.songs;
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // 3. Deduplicate concurrent in-flight requests
+  if (inFlightPopularRequest) {
+    return inFlightPopularRequest;
+  }
+
+  inFlightPopularRequest = (async (): Promise<Song[]> => {
+    try {
+      let songsList: Song[] = [];
+
+      // Fetch official Top 50 / Trending Charts from JioSaavn
+      const [topTrendingPlaylists, topIndiaPlaylists, topPunjabiPlaylists, topEnglishPlaylists] =
+        await Promise.allSettled([
+          searchPlaylists("Trending Today", 2),
+          searchPlaylists("India Superhits Top 50", 2),
+          searchPlaylists("Top 50 Punjabi", 2),
+          searchPlaylists("Top 50 English", 2),
+        ]);
+
+      const candidatePlaylistIds: string[] = [];
+      const collectPlaylists = (res: PromiseSettledResult<any[]>) => {
+        if (res.status === "fulfilled" && Array.isArray(res.value)) {
+          for (const pl of res.value) {
+            if (pl?.id && !candidatePlaylistIds.includes(pl.id)) {
+              candidatePlaylistIds.push(pl.id);
+            }
+          }
+        }
+      };
+
+      collectPlaylists(topTrendingPlaylists);
+      collectPlaylists(topIndiaPlaylists);
+      collectPlaylists(topPunjabiPlaylists);
+      collectPlaylists(topEnglishPlaylists);
+
+      // Fetch actual playlist items
+      for (const plId of candidatePlaylistIds.slice(0, 4)) {
+        try {
+          const detail = await getPlaylistById(plId);
+          if (detail?.songs?.length) {
+            songsList.push(...detail.songs);
+          }
+        } catch {}
+        if (songsList.length >= 35) break;
+      }
+
+      // Fallback search if playlists returned few songs
+      if (songsList.length < 15) {
+        try {
+          const trending = await searchSongs("Latest Hits", 15);
+          songsList.push(...trending);
+        } catch {}
+      }
+
+      // Deduplicate and clean titles
+      const seen = new Set<string>();
+      const unique: Song[] = [];
+
+      for (const song of songsList) {
+        if (!song.videoId || seen.has(song.videoId)) continue;
+        seen.add(song.videoId);
+
+        const cleanedTitle = song.title
+          .replace(/\s*\(official.*?\)\s*/gi, "")
+          .replace(/\s*\[official.*?\]\s*/gi, "")
+          .replace(/^trending\s*[:-]?\s*/gi, "")
+          .trim();
+
+        unique.push({ ...song, title: cleanedTitle || song.title });
+        if (unique.length >= 25) break;
+      }
+
+      if (unique.length > 0) {
+        const cacheObj = { timestamp: Date.now(), songs: unique };
+        memoryPopularCache = cacheObj;
+        try {
+          localStorage.setItem(POPULAR_CACHE_KEY, JSON.stringify(cacheObj));
+        } catch {}
+        return unique;
+      }
+
+      throw new Error("No popular songs found");
+    } catch (err) {
+      console.warn("[jiosaavn] Popular songs fetch failed, using fallback cache:", err);
+      try {
+        const stored = localStorage.getItem(POPULAR_CACHE_KEY);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed && Array.isArray(parsed.songs) && parsed.songs.length > 0) {
+            memoryPopularCache = parsed;
+            return parsed.songs;
+          }
+        }
+      } catch {}
+      return [];
+    } finally {
+      inFlightPopularRequest = null;
+    }
+  })();
+
+  return inFlightPopularRequest;
 }
 
 export async function getRecommendations(params: {

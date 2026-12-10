@@ -73,10 +73,7 @@ export const useRecentlyPlayed = () => {
       }
     };
 
-    const timer = setTimeout(() => {
-      fetchHistory();
-    }, 500);
-    return () => clearTimeout(timer);
+    fetchHistory();
   }, [user, setRecentlyPlayed]);
 
   const logPlay = async (song: Song) => {

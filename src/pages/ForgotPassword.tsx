@@ -5,6 +5,7 @@ import { COLORS } from '../constants/design';
 import { GlassCard, PremiumButton, AnimatedInput, GradientBackground } from '../components/GlassUI';
 import { supabase } from '../lib/supabase';
 import toast from 'react-hot-toast';
+import { formatAuthError } from '../utils/authErrors';
 
 export const ForgotPassword = () => {
   const [email, setEmail] = useState('');
@@ -14,6 +15,7 @@ export const ForgotPassword = () => {
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     if (!email) {
       setError('Email is required');
       return;
@@ -31,14 +33,17 @@ export const ForgotPassword = () => {
       });
 
       if (error) {
-        toast.error(error.message || 'Failed to send reset link');
-        setError(error.message);
+        const message = formatAuthError(error, 'Failed to send reset link');
+        toast.error(message);
+        setError(message);
       } else {
         toast.success('Reset link sent! Please check your email.');
         setSuccess(true);
       }
-    } catch (err: any) {
-      toast.error(err.message || 'An error occurred');
+    } catch (err: unknown) {
+      const message = formatAuthError(err, 'Failed to send reset link');
+      toast.error(message);
+      setError(message);
     } finally {
       setLoading(false);
     }

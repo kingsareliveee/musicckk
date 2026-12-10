@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, lazy, Suspense } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   Play,
@@ -17,7 +17,6 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { usePlayerStore, type Song } from "../store/usePlayerStore";
-import { SyncedLyrics } from "../components/SyncedLyrics";
 import { useLikedSongs } from "../hooks/useLikedSongs";
 import { SongContextMenu } from "../components/SongContextMenu";
 import { InteractiveSeekBar } from "../components/InteractiveSeekBar";
@@ -27,6 +26,11 @@ import {
 } from "../utils/colorExtractor";
 import toast from "react-hot-toast";
 import { getSongById, searchSongs } from "../lib/jiosaavn";
+import { getOptimizedImageUrl } from "../utils/imageOptimizer";
+
+const SyncedLyrics = lazy(() =>
+  import("../components/SyncedLyrics").then((m) => ({ default: m.SyncedLyrics }))
+);
 
 export const SongDetail: React.FC = () => {
   const { videoId } = useParams<{ videoId: string }>();
@@ -495,7 +499,9 @@ export const SongDetail: React.FC = () => {
 
       {/* ── Spotify Lyrics Section ─────────────────────────────────── */}
       <div className="relative z-10 w-full">
-        <SyncedLyrics song={song} isCurrentSong={isCurrentSong} />
+        <Suspense fallback={<div className="h-32 skeleton rounded-2xl" />}>
+          <SyncedLyrics song={song} isCurrentSong={isCurrentSong} />
+        </Suspense>
       </div>
 
       {/* ── Related Songs (More Like This) Section ──────────────────────────── */}
@@ -532,12 +538,14 @@ export const SongDetail: React.FC = () => {
                 >
                   <div className="aspect-square rounded-xl overflow-hidden relative">
                     <img
-                      src={s.thumbnail}
+                      src={getOptimizedImageUrl(s.thumbnail, "sm")}
                       alt={s.title}
                       className="w-full h-full object-cover"
+                      loading="lazy"
+                      decoding="async"
                       onError={(e) => {
                         e.currentTarget.src =
-                          "https://ui-avatars.com/api/?name=Artist";
+                          "https://ui-avatars.com/api/?name=Artist&size=128";
                       }}
                     />
                     {/* Hover play icon */}

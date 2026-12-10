@@ -57,10 +57,7 @@ export const useLikedSongs = () => {
       }
     };
 
-    const timer = setTimeout(() => {
-      fetchLikedSongs();
-    }, 500);
-    return () => clearTimeout(timer);
+    fetchLikedSongs();
   }, [user, setLikedSongs]);
 
   const isLiked = (videoId: string) => {

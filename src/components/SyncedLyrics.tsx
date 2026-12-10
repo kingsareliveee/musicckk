@@ -1,6 +1,7 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState, useRef, useCallback } from "react";
 import { Loader2, Languages, Disc } from "lucide-react";
 import { usePlayerStore, type Song } from "../store/usePlayerStore";
+import { audioEngine } from "../lib/audioEngine";
 import { cn } from "../utils/cn";
 import {
   fetchValidatedLyrics,
@@ -16,6 +17,31 @@ interface SyncedLyricsProps {
 
 export type ViewMode = "original" | "english" | "both";
 
+/**
+ * Binary search to find the highest lyric line index where line.time <= currentTime.
+ * Returns -1 if current playback time is before the first lyric line.
+ */
+function findActiveLyricIndex(time: number, lines: SyncedLyricLine[]): number {
+  if (!lines || lines.length === 0) return -1;
+  if (time < lines[0].time) return -1;
+
+  let low = 0;
+  let high = lines.length - 1;
+  let best = 0;
+
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (lines[mid].time <= time) {
+      best = mid;
+      low = mid + 1; // look for a later matching line
+    } else {
+      high = mid - 1;
+    }
+  }
+
+  return best;
+}
+
 export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong }) => {
   const [lyricsState, setLyricsState] = useState<LyricsResult | null>(null);
   const [syncedLines, setSyncedLines] = useState<SyncedLyricLine[]>([]);
@@ -26,14 +52,27 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
   const [translating, setTranslating] = useState(false);
   const [translationError, setTranslationError] = useState(false);
 
+  // Active line index in React state (ONLY updated when active index changes to prevent re-renders)
+  const [activeIndex, setActiveIndex] = useState<number>(-1);
+
   // User selected view mode (persisted)
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     return (localStorage.getItem("musick_lyrics_view_mode") as ViewMode) || "both";
   });
 
-  const { currentTime } = usePlayerStore();
+  // Targeted store selector (does NOT subscribe to currentTime to avoid 60fps/timeupdate re-renders)
+  const isPlaying = usePlayerStore((state) => state.isPlaying);
+
   const containerRef = useRef<HTMLDivElement>(null);
   const activeLineRef = useRef<HTMLDivElement>(null);
+  const activeIndexRef = useRef<number>(-1);
+  const syncedLinesRef = useRef<SyncedLyricLine[]>([]);
+  const rafIdRef = useRef<number | null>(null);
+
+  // Keep syncedLinesRef in sync with state
+  useEffect(() => {
+    syncedLinesRef.current = syncedLines;
+  }, [syncedLines]);
 
   // Save viewMode preference
   const handleSetViewMode = (mode: ViewMode) => {
@@ -41,54 +80,92 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
     localStorage.setItem("musick_lyrics_view_mode", mode);
   };
 
+  // Sync calculation against audio.currentTime as single source of truth
+  const checkAndSyncLyrics = useCallback((timeOverride?: number) => {
+    if (!isCurrentSong || syncedLinesRef.current.length === 0) {
+      if (activeIndexRef.current !== -1) {
+        activeIndexRef.current = -1;
+        setActiveIndex(-1);
+      }
+      return;
+    }
+
+    const currentTime = typeof timeOverride === "number" ? timeOverride : audioEngine.getCurrentTime();
+    const nextIndex = findActiveLyricIndex(currentTime, syncedLinesRef.current);
+
+    if (nextIndex !== activeIndexRef.current) {
+      activeIndexRef.current = nextIndex;
+      setActiveIndex(nextIndex);
+    }
+  }, [isCurrentSong]);
+
+  // ── 1. FETCH LYRICS & TRANSLATION ────────────────────────────────────
   useEffect(() => {
     let isMounted = true;
 
-    // Clear previous state immediately on song change
+    // Reset state on song change
     setLyricsState(null);
     setSyncedLines([]);
+    syncedLinesRef.current = [];
     setPlainText("");
     setPlainTranslation("");
     setLoading(true);
     setTranslating(false);
     setTranslationError(false);
+    activeIndexRef.current = -1;
+    setActiveIndex(-1);
 
     const loadLyricsAndTranslation = async () => {
-      // Step 1: Fetch validated lyrics (strict title/artist/duration check)
-      const res = await fetchValidatedLyrics(song);
-      if (!isMounted) return;
+      try {
+        const res = await fetchValidatedLyrics(song);
+        if (!isMounted) return;
 
-      setLyricsState(res);
-      setLoading(false);
+        setLyricsState(res);
+        setLoading(false);
 
-      if (res.status === "success") {
-        if (res.isSynced) {
-          setSyncedLines(res.syncedLyrics);
-        } else {
-          setPlainText(res.plainLyrics);
+        if (res.status === "success") {
+          if (res.isSynced && res.syncedLyrics.length > 0) {
+            setSyncedLines(res.syncedLyrics);
+            syncedLinesRef.current = res.syncedLyrics;
+            // Immediate initial sync for current song
+            if (isCurrentSong) {
+              const curTime = audioEngine.getCurrentTime();
+              const idx = findActiveLyricIndex(curTime, res.syncedLyrics);
+              activeIndexRef.current = idx;
+              setActiveIndex(idx);
+            }
+          } else {
+            setPlainText(res.plainLyrics);
+          }
+
+          // Fetch English Translation asynchronously
+          setTranslating(true);
+          try {
+            const translationRes = await translateLyricsToEnglish(
+              song.videoId,
+              res.syncedLyrics,
+              res.plainLyrics
+            );
+
+            if (!isMounted) return;
+
+            if (res.isSynced && translationRes.syncedTranslated && translationRes.syncedTranslated.length > 0) {
+              setSyncedLines(translationRes.syncedTranslated);
+              syncedLinesRef.current = translationRes.syncedTranslated;
+            }
+            if (!res.isSynced && translationRes.plainTranslated) {
+              setPlainTranslation(translationRes.plainTranslated);
+            }
+          } catch {
+            if (isMounted) setTranslationError(true);
+          } finally {
+            if (isMounted) setTranslating(false);
+          }
         }
-
-        // Step 2: Fetch English Translation asynchronously
-        setTranslating(true);
-        try {
-          const translationRes = await translateLyricsToEnglish(
-            song.videoId,
-            res.syncedLyrics,
-            res.plainLyrics
-          );
-
-          if (!isMounted) return;
-
-          if (res.isSynced && translationRes.syncedTranslated) {
-            setSyncedLines(translationRes.syncedTranslated);
-          }
-          if (!res.isSynced && translationRes.plainTranslated) {
-            setPlainTranslation(translationRes.plainTranslated);
-          }
-        } catch (err) {
-          if (isMounted) setTranslationError(true);
-        } finally {
-          if (isMounted) setTranslating(false);
+      } catch {
+        if (isMounted) {
+          setLyricsState({ status: "unavailable", isSynced: false, syncedLyrics: [], plainLyrics: "", errorMessage: "Lyrics unavailable" });
+          setLoading(false);
         }
       }
     };
@@ -98,9 +175,73 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
     return () => {
       isMounted = false;
     };
-  }, [song.videoId, song.title, song.artist, song.duration]);
+  }, [song.videoId, song.title, song.artist, song.duration, isCurrentSong]);
 
-  // Observer for active line scrolling
+  // ── 2. ANIMATION FRAME LOOP (ONLY while actively playing) ────────────
+  useEffect(() => {
+    // If not current song, paused, or no synced lines, stop loop
+    if (!isCurrentSong || !isPlaying || syncedLines.length === 0) {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      checkAndSyncLyrics();
+      return;
+    }
+
+    let isSubscribed = true;
+
+    // Resync immediately on play/resume
+    checkAndSyncLyrics();
+
+    const tick = () => {
+      if (!isSubscribed) return;
+      checkAndSyncLyrics();
+      rafIdRef.current = requestAnimationFrame(tick);
+    };
+
+    rafIdRef.current = requestAnimationFrame(tick);
+
+    return () => {
+      isSubscribed = false;
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
+  }, [isPlaying, isCurrentSong, syncedLines, checkAndSyncLyrics]);
+
+  // ── 3. INSTANT RESYNC ON NATIVE AUDIO EVENTS ─────────────────────────
+  useEffect(() => {
+    if (!isCurrentSong || syncedLines.length === 0) return;
+
+    const handleEvent = () => {
+      checkAndSyncLyrics();
+    };
+
+    const unsubSeeked = audioEngine.on("seeked", handleEvent);
+    const unsubSeeking = audioEngine.on("seeking", handleEvent);
+    const unsubPlay = audioEngine.on("play", handleEvent);
+    const unsubPause = audioEngine.on("pause", handleEvent);
+    const unsubTimeUpdate = audioEngine.on("timeupdate", handleEvent);
+    const unsubEnded = audioEngine.on("ended", handleEvent);
+    const unsubRateChange = audioEngine.on("ratechange", handleEvent);
+
+    // Initial check
+    checkAndSyncLyrics();
+
+    return () => {
+      unsubSeeked();
+      unsubSeeking();
+      unsubPlay();
+      unsubPause();
+      unsubTimeUpdate();
+      unsubEnded();
+      unsubRateChange();
+    };
+  }, [isCurrentSong, syncedLines, checkAndSyncLyrics]);
+
+  // ── 4. INTERSECTION OBSERVER FOR VISIBILITY ──────────────────────────
   const [isVisible, setIsVisible] = useState(true);
 
   useEffect(() => {
@@ -115,21 +256,9 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
     return () => observer.disconnect();
   }, []);
 
-  // Find active line index
-  let activeIndex = -1;
-  if (isCurrentSong && syncedLines.length > 0) {
-    for (let i = syncedLines.length - 1; i >= 0; i--) {
-      // 0.3s lookahead for smooth transition
-      if (currentTime >= syncedLines[i].time - 0.3) {
-        activeIndex = i;
-        break;
-      }
-    }
-  }
-
-  // Smooth auto-scroll inside lyrics container
+  // ── 5. SMOOTH AUTO-SCROLL TO CENTER ACTIVE LYRIC ──────────────────────
   useEffect(() => {
-    if (!activeLineRef.current || !containerRef.current || !isCurrentSong || !isVisible) return;
+    if (!activeLineRef.current || !containerRef.current || !isCurrentSong || !isVisible || activeIndex < 0) return;
 
     const container = containerRef.current;
     const activeLine = activeLineRef.current;
@@ -146,7 +275,15 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
     });
   }, [activeIndex, isCurrentSong, isVisible, viewMode]);
 
-  // ── 1. LOADING STATE ──────────────────────────────────────────────────
+  // Seek handler when clicking on a synced line
+  const handleLineClick = (time: number) => {
+    if (!isCurrentSong) return;
+    audioEngine.seek(time);
+    usePlayerStore.getState().setCurrentTime(time);
+    checkAndSyncLyrics(time);
+  };
+
+  // ── LOADING STATE ────────────────────────────────────────────────────
   if (loading) {
     return (
       <div
@@ -159,7 +296,7 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
     );
   }
 
-  // ── 2. INSTRUMENTAL STATE ─────────────────────────────────────────────
+  // ── INSTRUMENTAL STATE ───────────────────────────────────────────────
   if (lyricsState?.status === "instrumental") {
     return (
       <div
@@ -173,7 +310,7 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
     );
   }
 
-  // ── 3. UNAVAILABLE STATE (Strict Match Failed) ────────────────────────
+  // ── UNAVAILABLE STATE ────────────────────────────────────────────────
   if (!lyricsState || lyricsState.status === "unavailable") {
     return (
       <div
@@ -185,7 +322,7 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
     );
   }
 
-  // ── 4. SUCCESS STATE: RENDER LYRICS & TRANSLATION ─────────────────────
+  // ── SUCCESS STATE: RENDER LYRICS & TRANSLATION ───────────────────────
   return (
     <div
       className="p-6 md:p-8 rounded-3xl max-w-3xl w-full mt-8"
@@ -295,11 +432,12 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
 
             return (
               <div
-                key={index}
+                key={`${index}_${line.time}`}
                 ref={isActive ? activeLineRef : null}
+                onClick={() => handleLineClick(line.time)}
                 className={cn(
-                  "flex flex-col transition-all duration-300 py-1 leading-snug",
-                  isActive ? "scale-[1.02] origin-left" : ""
+                  "flex flex-col transition-all duration-300 py-1 leading-snug cursor-pointer select-none",
+                  isActive ? "scale-[1.02] origin-left" : "hover:opacity-80"
                 )}
               >
                 {/* Original Line */}

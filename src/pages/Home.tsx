@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { GlassCard } from "../components/GlassCard";
 import { SkeletonLoader } from "../components/SkeletonLoader";
 import { CompactTrackRow } from "../components/CompactTrackRow";
@@ -9,12 +10,28 @@ import { useLikedSongs } from "../hooks/useLikedSongs";
 import { usePlaylists } from "../hooks/usePlaylists";
 import { usePlayerStore, type Song } from "../store/usePlayerStore";
 import { useAuth } from "../hooks/useAuth";
-import { Play, Sparkles, LogIn, TrendingUp } from "lucide-react";
+import { Play, Sparkles, LogIn, TrendingUp, ThumbsDown, RefreshCw } from "lucide-react";
+import toast from "react-hot-toast";
 import {
   getPopularSongs,
   getRecommendations,
   searchSongs,
 } from "../lib/jiosaavn";
+import {
+  fetchAiRecommendations,
+  getCachedAiRecommendations,
+  removeSongFromAiCache,
+  shouldRefreshAiCache,
+  type AiRecommendationResult,
+} from "../services/aiRecommendations";
+import {
+  DISLIKED_CHANGED_EVENT,
+  getDislikedSongs,
+  isSongDisliked,
+  markSongNotInterested,
+  syncDislikedSongsFromSupabase,
+} from "../lib/dislikedSongs";
+import { getOptimizedImageUrl } from "../utils/imageOptimizer";
 
 const MOOD_QUERIES: Record<string, string> = {
   Focus: "lofi hip hop focus study",
@@ -25,6 +42,27 @@ const MOOD_QUERIES: Record<string, string> = {
   Workout: "gym motivation electronic dance",
   "Late Night": "deep house vocal late night lounge",
 };
+
+const MOODS = [
+  "Focus",
+  "Energize",
+  "Chill",
+  "Sleep",
+  "Happy",
+  "Workout",
+  "Late Night",
+];
+
+const GENRE_FILTERS = [
+  "Bollywood",
+  "Punjabi",
+  "Pop",
+  "Hip-Hop",
+  "Indie",
+  "R&B",
+  "Lofi",
+  "Electronic",
+];
 
 /* ── Animated waveform visualizer (hero) ─────────────────── */
 const HeroWaveform = React.memo(() => (
@@ -46,28 +84,21 @@ const HeroWaveform = React.memo(() => (
 HeroWaveform.displayName = "HeroWaveform";
 
 /* ── Section heading ─────────────────────────────────────── */
-const SectionHeader: React.FC<{ icon: React.ReactNode; title: string }> = ({
-  icon,
-  title,
-}) => (
-  <div className="flex items-center gap-2 mb-5">
-    <span style={{ color: "var(--accent)" }}>{icon}</span>
-    <h2 className="text-lg md:text-xl font-bold text-white tracking-tight">
-      {title}
-    </h2>
+const SectionHeader: React.FC<{
+  icon: React.ReactNode;
+  title: string;
+  rightSlot?: React.ReactNode;
+}> = ({ icon, title, rightSlot }) => (
+  <div className="flex items-center justify-between gap-2 mb-5">
+    <div className="flex items-center gap-2">
+      <span style={{ color: "var(--accent)" }}>{icon}</span>
+      <h2 className="text-lg md:text-xl font-bold text-white tracking-tight">
+        {title}
+      </h2>
+    </div>
+    {rightSlot}
   </div>
 );
-
-/* ── Mood pills ──────────────────────────────────────────── */
-const MOODS = [
-  "Focus",
-  "Energize",
-  "Chill",
-  "Sleep",
-  "Happy",
-  "Workout",
-  "Late Night",
-];
 
 /* ── Card entrance animation ─────────────────────────────── */
 const cardVariants = {
@@ -76,8 +107,8 @@ const cardVariants = {
     opacity: 1,
     y: 0,
     transition: {
-      delay: i * 0.06,
-      duration: 0.4,
+      delay: i * 0.05,
+      duration: 0.35,
       ease: [0.16, 1, 0.3, 1] as [number, number, number, number],
     },
   }),
@@ -85,6 +116,7 @@ const cardVariants = {
 
 export const Home: React.FC = () => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { user } = useAuth();
   const { recentlyPlayed } = useRecentlyPlayed();
   const { likedSongs } = useLikedSongs();
@@ -94,106 +126,127 @@ export const Home: React.FC = () => {
   const likedList = Object.values(likedSongs);
 
   const [activeMood, setActiveMood] = useState<string | null>(null);
-  const [moodSongs, setMoodSongs] = useState<Song[]>([]);
-  const [moodLoading, setMoodLoading] = useState<boolean>(false);
+  const [activeGenre, setActiveGenre] = useState<string | null>(null);
+  const [dislikedRevision, setDislikedRevision] = useState(0);
 
-  // Recommendations state
-  const [recommendations, setRecommendations] = useState<{
-    songs: Song[];
-    artists: Array<{
-      id: string;
-      name: string;
-      thumbnail: string;
-      verified: boolean;
-    }>;
-    playlists: Array<{
-      id: string;
-      title: string;
-      author: string;
-      thumbnail: string;
-      videoCount: string;
-    }>;
-    albums: Array<{
-      id: string;
-      title: string;
-      author: string;
-      thumbnail: string;
-      videoCount: string;
-    }>;
-    metadata?: { forYouArtist: string; trendingGenre: string };
-  } | null>(null);
-  const [recLoading, setRecLoading] = useState<boolean>(false);
-
-  const [popularSongs, setPopularSongs] = useState<Song[]>([]);
-  const [popularLoading, setPopularLoading] = useState<boolean>(false);
-
-  // Fetch mood songs
+  // Sync disliked songs from Supabase & listen for feedback updates
   useEffect(() => {
-    if (!activeMood) {
-      setMoodSongs([]);
-      return;
+    if (user?.id) {
+      syncDislikedSongsFromSupabase(user.id).then(() => {
+        setDislikedRevision((r) => r + 1);
+      });
     }
-    const fetchMoodSongs = async () => {
-      setMoodLoading(true);
-      try {
-        const query = MOOD_QUERIES[activeMood];
-        const songs = await searchSongs(query, 12);
-        setMoodSongs(songs.slice(0, 10));
-      } catch (err) {
-        console.error("Failed to fetch mood songs:", err);
-      } finally {
-        setMoodLoading(false);
-      }
-    };
-    fetchMoodSongs();
-  }, [activeMood]);
+    const onDislikedChanged = () => setDislikedRevision((r) => r + 1);
+    window.addEventListener(DISLIKED_CHANGED_EVENT, onDislikedChanged);
+    return () => window.removeEventListener(DISLIKED_CHANGED_EVENT, onDislikedChanged);
+  }, [user?.id]);
 
-  // Fetch recommendations based on user onboarding taste picker
-  useEffect(() => {
-    if (!user) {
-      setRecommendations(null);
-      return;
+  // ── Cached Popular Songs (React Query) ──
+  const { data: popularSongs = [], isLoading: popularLoading } = useQuery<Song[]>({
+    queryKey: ["popular-songs"],
+    queryFn: () => getPopularSongs(),
+    staleTime: 20 * 60 * 1000,
+  });
+
+  // ── Cached Mood Soundtracks (React Query) ──
+  const { data: moodSongs = [], isLoading: moodLoading } = useQuery<Song[]>({
+    queryKey: ["mood-songs", activeMood],
+    queryFn: async () => {
+      if (!activeMood) return [];
+      const songs = await searchSongs(MOOD_QUERIES[activeMood], 12);
+      return songs.slice(0, 10);
+    },
+    enabled: !!activeMood,
+    staleTime: 10 * 60 * 1000,
+  });
+
+  // ── AI Personalized Suggestions (Instant Cache + Background Refresh) ──
+  const aiQueryKey = useMemo(
+    () => ["ai-recommendations", user?.id || "guest", activeMood || "all", activeGenre || "all"],
+    [user?.id, activeMood, activeGenre]
+  );
+
+  const cachedAiData = useMemo(
+    () => getCachedAiRecommendations(user?.id, activeMood, activeGenre) ?? undefined,
+    [user?.id, activeMood, activeGenre]
+  );
+
+  const {
+    data: aiResult,
+    isLoading: aiLoading,
+    isFetching: aiRefreshing,
+    refetch: refetchAi,
+  } = useQuery<AiRecommendationResult>({
+    queryKey: aiQueryKey,
+    queryFn: () =>
+      fetchAiRecommendations({
+        userId: user?.id,
+        mood: activeMood,
+        genre: activeGenre,
+      }),
+    initialData: cachedAiData,
+    initialDataUpdatedAt: cachedAiData ? Date.now() - (shouldRefreshAiCache(user?.id, activeMood, activeGenre) ? 9 * 60 * 60 * 1000 : 0) : undefined,
+    staleTime: 8 * 60 * 60 * 1000, // 8 hours
+  });
+
+  // Filter out any disliked songs immediately in UI
+  const aiSongs = useMemo(() => {
+    const raw = aiResult?.songs || [];
+    const disliked = getDislikedSongs(user?.id);
+    return raw.filter((s) => !isSongDisliked(s, disliked));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiResult, user?.id, dislikedRevision]);
+
+  // ── Artists & Playlists discovery (React Query) ──
+  const { data: discoveryData } = useQuery({
+    queryKey: ["discovery-collections", user?.id],
+    queryFn: async () => {
+      const prefGenre =
+        localStorage.getItem("musick-pref-genre") || "Bollywood";
+      const prefLang = localStorage.getItem("musick-pref-lang") || "Hindi";
+      const prefArtists = localStorage.getItem("musick-pref-artists") || "";
+      return getRecommendations({
+        artistsCsv: prefArtists,
+        genresCsv: prefGenre,
+        languagesCsv: prefLang,
+      });
+    },
+    enabled: !!user,
+    staleTime: 15 * 60 * 1000,
+  });
+
+  const handleManualAiRefresh = async () => {
+    const fresh = await fetchAiRecommendations({
+      userId: user?.id,
+      mood: activeMood,
+      genre: activeGenre,
+      forceRefresh: true,
+    });
+    if (fresh.rateLimited) {
+      toast("Please wait a moment before refreshing AI picks again");
+    } else {
+      queryClient.setQueryData(aiQueryKey, fresh);
+      toast.success("Refreshed your recommendations");
     }
-    const fetchRecommendations = async () => {
-      setRecLoading(true);
-      try {
-        const prefGenre =
-          localStorage.getItem("musick-pref-genre") || "Bollywood";
-        const prefLang = localStorage.getItem("musick-pref-lang") || "Hindi";
-        const prefArtists = localStorage.getItem("musick-pref-artists") || "";
+  };
 
-        const data = await getRecommendations({
-          artistsCsv: prefArtists,
-          genresCsv: prefGenre,
-          languagesCsv: prefLang,
-        });
-        setRecommendations(data);
-      } catch (err) {
-        console.error("Failed to fetch recommendations:", err);
-      } finally {
-        setRecLoading(false);
-      }
-    };
-
-    fetchRecommendations();
-  }, [user]);
-
-  // Popular songs (for all users)
-  useEffect(() => {
-    const fetchPopular = async () => {
-      setPopularLoading(true);
-      try {
-        const songs = await getPopularSongs();
-        setPopularSongs(songs);
-      } catch (err) {
-        console.error("Failed to fetch popular songs:", err);
-      } finally {
-        setPopularLoading(false);
-      }
-    };
-
-    fetchPopular();
-  }, []);
+  const handleNotInterested = async (
+    e: React.MouseEvent,
+    song: Song
+  ) => {
+    e.stopPropagation();
+    await markSongNotInterested(song, user?.id);
+    removeSongFromAiCache(song.videoId, user?.id, activeMood, activeGenre);
+    queryClient.setQueryData<AiRecommendationResult>(aiQueryKey, (old) => {
+      if (!old) return old;
+      return {
+        ...old,
+        songs: old.songs.filter((s) => s.videoId !== song.videoId),
+      };
+    });
+    setDislikedRevision((r) => r + 1);
+    toast.success(`Excluded "${song.title}" from future recommendations`);
+  };
 
   const handlePlaySong = (song: Song, queue?: Song[]) => {
     if (currentSong?.videoId === song.videoId) {
@@ -215,7 +268,7 @@ export const Home: React.FC = () => {
       <motion.section
         initial={{ opacity: 0, y: 24 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+        transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
         className="relative rounded-3xl overflow-hidden p-7 md:p-10"
         style={{
           background:
@@ -223,7 +276,6 @@ export const Home: React.FC = () => {
           border: "1px solid rgba(255,255,255,0.06)",
         }}
       >
-        {/* Ambient blob */}
         <div
           className="absolute -top-12 -right-12 w-64 h-64 rounded-full pointer-events-none"
           style={{
@@ -234,7 +286,6 @@ export const Home: React.FC = () => {
         />
 
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-8">
-          {/* Text */}
           <div className="flex flex-col gap-4 text-left">
             <div
               className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold tracking-wide w-fit"
@@ -245,7 +296,7 @@ export const Home: React.FC = () => {
               }}
             >
               <Sparkles className="w-3 h-3" />
-              Premium Sound Experience
+              AI-Curated For Your Taste
             </div>
 
             <div>
@@ -271,7 +322,7 @@ export const Home: React.FC = () => {
             </div>
 
             <p className="text-sm text-white/40 max-w-xs">
-              Discover, stream, and feel every note.
+              Discover verified tracks matched to your mood, history, and favorite artists.
             </p>
 
             <motion.button
@@ -279,13 +330,15 @@ export const Home: React.FC = () => {
               whileTap={{ scale: 0.97 }}
               onClick={() => {
                 const first =
-                  recommendations?.songs?.[0] ||
+                  aiSongs[0] ||
+                  popularSongs[0] ||
                   recentlyPlayed[0] ||
                   likedList[0];
                 if (first) {
-                  const queueList = recommendations?.songs
-                    ? recommendations.songs.slice(1)
-                    : recentlyPlayed.slice(1);
+                  const queueList =
+                    aiSongs.length > 1
+                      ? aiSongs.slice(1)
+                      : popularSongs.slice(1);
                   handlePlaySong(first, queueList);
                 }
               }}
@@ -300,7 +353,6 @@ export const Home: React.FC = () => {
             </motion.button>
           </div>
 
-          {/* Waveform visualizer */}
           <div
             className="flex-shrink-0 p-5 rounded-2xl flex items-center justify-center"
             style={{
@@ -314,19 +366,73 @@ export const Home: React.FC = () => {
         </div>
       </motion.section>
 
-      {/* ── Popular Songs ──────────────────────────────── */}
+      {/* ── AI Personalized Suggestions ────────────────── */}
       <section>
         <SectionHeader
-          icon={<TrendingUp className="w-4 h-4" />}
-          title="Popular Songs"
+          icon={<Sparkles className="w-4 h-4" />}
+          title={
+            activeMood || activeGenre
+              ? `Recommended For ${[activeMood, activeGenre].filter(Boolean).join(" • ")}`
+              : "Picked For You"
+          }
+          rightSlot={
+            <div className="flex items-center gap-3">
+              {aiRefreshing && aiSongs.length > 0 && (
+                <span className="text-xs text-white/40 flex items-center gap-1.5">
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                  Refreshing...
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={handleManualAiRefresh}
+                disabled={aiRefreshing}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-white/70 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition-colors disabled:opacity-40"
+                title="Refresh AI recommendations"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${aiRefreshing ? "animate-spin" : ""}`} />
+                Refresh
+              </button>
+            </div>
+          }
         />
-        {popularLoading ? (
+
+        {/* Genre filter pills feeding AI context */}
+        <div className="flex flex-wrap gap-2 mb-5">
+          {GENRE_FILTERS.map((genre) => {
+            const isSelected = activeGenre === genre;
+            return (
+              <button
+                key={genre}
+                type="button"
+                onClick={() => setActiveGenre(isSelected ? null : genre)}
+                className="px-3.5 py-1.5 rounded-full text-xs font-medium transition-all"
+                style={
+                  isSelected
+                    ? {
+                        background: "var(--accent)",
+                        color: "#000",
+                      }
+                    : {
+                        background: "rgba(255,255,255,0.04)",
+                        color: "rgba(255,255,255,0.65)",
+                        border: "1px solid rgba(255,255,255,0.07)",
+                      }
+                }
+              >
+                {genre}
+              </button>
+            );
+          })}
+        </div>
+
+        {aiLoading && aiSongs.length === 0 ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-            <SkeletonLoader variant="card" count={10} />
+            <SkeletonLoader variant="card" count={5} />
           </div>
-        ) : popularSongs.length > 0 ? (
+        ) : aiSongs.length > 0 ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-            {popularSongs.slice(0, 10).map((song, i) => (
+            {aiSongs.map((song, i) => (
               <motion.div
                 key={song.videoId}
                 custom={i}
@@ -337,18 +443,36 @@ export const Home: React.FC = () => {
                 <GlassCard
                   title={song.title}
                   subtitle={song.artist}
+                  subtitleSecondary={song.reason}
                   imageUrl={song.thumbnail}
                   song={song}
-                  onClick={() =>
-                    handlePlaySong(song, popularSongs.slice(i + 1))
+                  actionSlot={
+                    <button
+                      type="button"
+                      onClick={(e) => handleNotInterested(e, song)}
+                      title="Not interested"
+                      aria-label={`Not interested in ${song.title}`}
+                      className="p-2 rounded-full bg-black/60 backdrop-blur-sm text-white/70 hover:text-red-400 hover:bg-black/80 transition-colors shadow-lg"
+                    >
+                      <ThumbsDown className="w-4 h-4" />
+                    </button>
                   }
+                  onClick={() => handlePlaySong(song, aiSongs.slice(i + 1))}
                 />
               </motion.div>
             ))}
           </div>
         ) : (
-          <div className="text-sm text-white/30 py-4">
-            No popular songs found.
+          <div className="text-sm text-white/40 py-6 flex items-center gap-3">
+            <span>No new suggestions left for this filter.</span>
+            <button
+              type="button"
+              onClick={() => refetchAi()}
+              className="text-xs font-semibold underline"
+              style={{ color: "var(--accent)" }}
+            >
+              Try again
+            </button>
           </div>
         )}
       </section>
@@ -399,7 +523,7 @@ export const Home: React.FC = () => {
           />
           {moodLoading ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-              <SkeletonLoader variant="card" count={8} />
+              <SkeletonLoader variant="card" count={5} />
             </div>
           ) : moodSongs.length > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
@@ -428,6 +552,45 @@ export const Home: React.FC = () => {
           )}
         </section>
       )}
+
+      {/* ── Popular Songs ──────────────────────────────── */}
+      <section>
+        <SectionHeader
+          icon={<TrendingUp className="w-4 h-4" />}
+          title="Popular Songs"
+        />
+        {popularLoading ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
+            <SkeletonLoader variant="card" count={10} />
+          </div>
+        ) : popularSongs.length > 0 ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
+            {popularSongs.slice(0, 10).map((song, i) => (
+              <motion.div
+                key={song.videoId}
+                custom={i}
+                initial="hidden"
+                animate="visible"
+                variants={cardVariants}
+              >
+                <GlassCard
+                  title={song.title}
+                  subtitle={song.artist}
+                  imageUrl={song.thumbnail}
+                  song={song}
+                  onClick={() =>
+                    handlePlaySong(song, popularSongs.slice(i + 1))
+                  }
+                />
+              </motion.div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-sm text-white/30 py-4">
+            No popular songs found.
+          </div>
+        )}
+      </section>
 
       {/* ── Not signed in ──────────────────────────────── */}
       {!user && (
@@ -468,7 +631,7 @@ export const Home: React.FC = () => {
           <motion.button
             whileHover={{ scale: 1.03 }}
             whileTap={{ scale: 0.97 }}
-            onClick={() => navigate('/login')}
+            onClick={() => navigate("/login")}
             className="flex items-center gap-2.5 px-7 py-3 rounded-full text-sm font-bold text-black"
             style={{ background: "var(--accent)" }}
           >
@@ -510,55 +673,15 @@ export const Home: React.FC = () => {
             </section>
           )}
 
-          {/* Personalized Recommended Songs */}
-          {recommendations?.songs && recommendations.songs.length > 0 && (
-            <section>
-              <SectionHeader
-                icon={<Sparkles className="w-4 h-4" />}
-                title={`Because You Listened To ${recommendations.metadata?.forYouArtist || "Your Favorites"}`}
-              />
-              {recLoading ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-                  <SkeletonLoader variant="card" count={8} />
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-                  {recommendations.songs.map((song, i) => (
-                    <motion.div
-                      key={song.videoId}
-                      custom={i}
-                      initial="hidden"
-                      animate="visible"
-                      variants={cardVariants}
-                    >
-                      <GlassCard
-                        title={song.title}
-                        subtitle={song.artist}
-                        imageUrl={song.thumbnail}
-                        song={song}
-                        onClick={() =>
-                          handlePlaySong(
-                            song,
-                            recommendations.songs.slice(i + 1),
-                          )
-                        }
-                      />
-                    </motion.div>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
-
           {/* Personalized Recommended Artists */}
-          {recommendations?.artists && recommendations.artists.length > 0 && (
+          {discoveryData?.artists && discoveryData.artists.length > 0 && (
             <section>
               <SectionHeader
                 icon={<Sparkles className="w-4 h-4" />}
                 title="Similar Artists"
               />
               <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-6 justify-items-center">
-                {recommendations.artists.map((artist, i) => (
+                {discoveryData.artists.map((artist, i) => (
                   <motion.div
                     key={artist.id}
                     custom={i}
@@ -574,16 +697,17 @@ export const Home: React.FC = () => {
                     <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden relative shadow-md border border-white/5">
                       <img
                         src={
-                          artist.thumbnail ||
-                          `https://ui-avatars.com/api/?name=${encodeURIComponent(artist.name)}&size=256&background=1a1a2e&color=fff&bold=true`
+                          getOptimizedImageUrl(artist.thumbnail, "sm") ||
+                          `https://ui-avatars.com/api/?name=${encodeURIComponent(artist.name)}&size=128&background=1a1a2e&color=fff&bold=true`
                         }
                         alt={artist.name}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                         loading="lazy"
+                        decoding="async"
                         onError={(e) => {
                           const t = e.currentTarget;
                           t.onerror = null;
-                          t.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(artist.name)}&size=256&background=1a1a2e&color=fff&bold=true`;
+                          t.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(artist.name)}&size=128&background=1a1a2e&color=fff&bold=true`;
                         }}
                       />
                     </div>
@@ -602,8 +726,8 @@ export const Home: React.FC = () => {
           )}
 
           {/* Personalized Recommended Playlists */}
-          {recommendations?.playlists &&
-            recommendations.playlists.length > 0 && (
+          {discoveryData?.playlists &&
+            discoveryData.playlists.length > 0 && (
               <section>
                 <SectionHeader
                   icon={
@@ -619,10 +743,10 @@ export const Home: React.FC = () => {
                       <circle cx="18" cy="16" r="3" />
                     </svg>
                   }
-                  title={`Trending In ${recommendations.metadata?.trendingGenre || "Your Genre"}`}
+                  title={`Trending In ${discoveryData.metadata?.trendingGenre || "Your Genre"}`}
                 />
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-                  {recommendations.playlists.map((playlist, i) => (
+                  {discoveryData.playlists.map((playlist, i) => (
                     <motion.div
                       key={playlist.id}
                       custom={i}
@@ -639,13 +763,14 @@ export const Home: React.FC = () => {
                     >
                       <div className="aspect-square rounded-2xl overflow-hidden relative shadow-lg">
                         <img
-                          src={playlist.thumbnail}
+                          src={getOptimizedImageUrl(playlist.thumbnail, "md")}
                           alt={playlist.title}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                           loading="lazy"
+                          decoding="async"
                           onError={(e) => {
                             e.currentTarget.src =
-                              "https://ui-avatars.com/api/?name=Playlist";
+                              "https://ui-avatars.com/api/?name=Playlist&size=128";
                           }}
                         />
                         <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
@@ -742,7 +867,7 @@ export const Home: React.FC = () => {
                       imageUrl={
                         playlist.songs && playlist.songs.length > 0
                           ? playlist.songs[0].thumbnail
-                          : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?q=80&w=300&auto=format&fit=crop"
+                          : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=250&q=75&auto=format&fit=crop"
                       }
                     />
                   </motion.div>

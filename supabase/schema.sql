@@ -228,6 +228,22 @@ create unique index if not exists artist_preferences_user_artist_unique
 create index if not exists artist_preferences_user_score_idx
   on public.artist_preferences (user_id, score desc);
 
+-- 10. DISLIKED SONGS TABLE ("Not interested" / thumbs-down feedback)
+create table if not exists public.disliked_songs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  song_id text not null,
+  title text not null,
+  artist text not null,
+  created_at timestamptz not null default now()
+);
+
+create unique index if not exists disliked_songs_user_song_unique
+  on public.disliked_songs (user_id, song_id);
+
+create index if not exists disliked_songs_user_created_idx
+  on public.disliked_songs (user_id, created_at desc);
+
 -- ==============================================================================
 -- ENABLE ROW LEVEL SECURITY (RLS) ON ALL TABLES
 -- ==============================================================================
@@ -241,6 +257,7 @@ alter table public.playlist_songs enable row level security;
 alter table public.recently_played enable row level security;
 alter table public.listening_history enable row level security;
 alter table public.artist_preferences enable row level security;
+alter table public.disliked_songs enable row level security;
 
 -- ==============================================================================
 -- AUTOMATIC PROFILE CREATION TRIGGER ON AUTH SIGNUP
@@ -347,3 +364,7 @@ create policy "Users can manage own listening history" on public.listening_histo
 
 -- ARTIST PREFERENCES
 create policy "Users can manage own artist preferences" on public.artist_preferences for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- DISLIKED SONGS
+drop policy if exists "Users can manage own disliked songs" on public.disliked_songs;
+create policy "Users can manage own disliked songs" on public.disliked_songs for all using (auth.uid() = user_id) with check (auth.uid() = user_id);

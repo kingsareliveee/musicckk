@@ -7,14 +7,17 @@ export interface Song {
   duration: string;
   thumbnail: string;
   streamUrl?: string;
+  previewUrl?: string;
   provider?: string;
   providerSongId?: string;
   album?: string;
+  reason?: string;
 }
 
 interface PlayerState {
   currentSong: Song | null;
   isPlaying: boolean;
+  isBuffering: boolean;
   queue: Song[];
   history: Song[];
   volume: number; // 0 to 1
@@ -25,6 +28,7 @@ interface PlayerState {
 
   setCurrentSong: (song: Song | null) => void;
   setIsPlaying: (isPlaying: boolean) => void;
+  setIsBuffering: (isBuffering: boolean) => void;
   setQueue: (queue: Song[]) => void;
   addToQueue: (song: Song) => void;
   removeFromQueue: (videoId: string) => void;
@@ -36,6 +40,7 @@ interface PlayerState {
   toggleRepeat: () => void;
   playNext: () => void;
   playPrevious: () => void;
+  replenishQueueIfNeeded: () => Promise<void>;
 }
 
 function parseDurationToSeconds(
@@ -55,9 +60,12 @@ function parseDurationToSeconds(
   return 0;
 }
 
+let isGeneratingQueueLock = false;
+
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentSong: null,
   isPlaying: false,
+  isBuffering: false,
   queue: [],
   history: [],
   volume: 0.8, // Default volume
@@ -69,12 +77,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setCurrentSong: (song) => {
     const { currentSong, history } = get();
     if (song === null) {
-      set({ currentSong: null, isPlaying: false, currentTime: 0, duration: 0 });
+      set({ currentSong: null, isPlaying: false, isBuffering: false, currentTime: 0, duration: 0 });
       return;
     }
     // Guard: if the same song is already loaded, skip entirely.
-    // This prevents duplicate stream requests when navigating to SongDetail
-    // or when components re-pass the same song object.
     if (currentSong && currentSong.videoId === song.videoId) {
       return;
     }
@@ -87,19 +93,31 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({
       currentSong: song,
       isPlaying: true,
+      isBuffering: true,
       currentTime: 0,
       duration: parseDurationToSeconds(song.duration),
       history: updatedHistory,
     });
+
+    // Check if queue needs replenishment
+    setTimeout(() => {
+      get().replenishQueueIfNeeded();
+    }, 100);
   },
 
   setIsPlaying: (isPlaying) => set({ isPlaying }),
 
-  setQueue: (queue) => set({ queue }),
+  setIsBuffering: (isBuffering) => set({ isBuffering }),
+
+  setQueue: (queue) => {
+    set({ queue });
+    setTimeout(() => {
+      get().replenishQueueIfNeeded();
+    }, 100);
+  },
 
   addToQueue: (song) =>
     set((state) => {
-      // Avoid duplicate videoIds in upcoming queue if desired
       const alreadyInQueue = state.queue.some(
         (s) => s.videoId === song.videoId,
       );
@@ -107,10 +125,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return { queue: [...state.queue, song] };
     }),
 
-  removeFromQueue: (videoId) =>
+  removeFromQueue: (videoId) => {
     set((state) => ({
       queue: state.queue.filter((song) => song.videoId !== videoId),
-    })),
+    }));
+    setTimeout(() => {
+      get().replenishQueueIfNeeded();
+    }, 100);
+  },
 
   setVolume: (volume) => set({ volume }),
 
@@ -130,11 +152,41 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return { repeatMode: modes[nextIndex] };
     }),
 
+  replenishQueueIfNeeded: async () => {
+    const { queue, currentSong, history } = get();
+    if (!currentSong || isGeneratingQueueLock) return;
+
+    // Trigger proactive recommendation generation when queue drops <= 3
+    if (queue.length <= 3) {
+      isGeneratingQueueLock = true;
+      try {
+        const { getSmartRecommendations } = await import("../utils/smartRecommendations");
+        const existingIds = new Set<string>(queue.map((s) => s.videoId));
+        if (currentSong.videoId) existingIds.add(currentSong.videoId);
+
+        const recs = await getSmartRecommendations(currentSong, history, existingIds);
+        if (recs.length > 0) {
+          const freshState = get();
+          // Filter out anything added in meantime
+          const currentQueueIds = new Set<string>(freshState.queue.map((s) => s.videoId));
+          const newItems = recs.filter((s) => !currentQueueIds.has(s.videoId) && s.videoId !== freshState.currentSong?.videoId);
+
+          if (newItems.length > 0) {
+            set({ queue: [...freshState.queue, ...newItems] });
+          }
+        }
+      } catch (err) {
+        console.warn("[usePlayerStore] Background queue replenishment failed:", err);
+      } finally {
+        isGeneratingQueueLock = false;
+      }
+    }
+  },
+
   playNext: async () => {
     const { queue, currentSong, history, isShuffle, repeatMode } = get();
 
     if (repeatMode === "one" && currentSong) {
-      // Re-trigger playback of current song (reset time)
       set({ currentTime: 0, isPlaying: true });
       return;
     }
@@ -153,9 +205,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           currentTime: 0,
           duration: parseDurationToSeconds(nextSong.duration),
           isPlaying: true,
+          isBuffering: true,
         });
       } else {
-        // Queue is empty: automatically generate smart recommendations!
+        // Queue is completely empty: generate smart recommendations
         try {
           const { getSmartRecommendations } = await import("../utils/smartRecommendations");
           const smartSongs = await getSmartRecommendations(currentSong, history);
@@ -171,13 +224,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
               currentTime: 0,
               duration: parseDurationToSeconds(nextSong.duration),
               isPlaying: true,
+              isBuffering: true,
             });
             return;
           }
         } catch (err) {
           console.error("Smart queue generation failed:", err);
         }
-        set({ isPlaying: false });
+        set({ isPlaying: false, isBuffering: false });
       }
       return;
     }
@@ -203,7 +257,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTime: 0,
       duration: parseDurationToSeconds(nextSong.duration),
       isPlaying: true,
+      isBuffering: true,
     });
+
+    // Proactively check if queue needs replenishment
+    setTimeout(() => {
+      get().replenishQueueIfNeeded();
+    }, 100);
   },
 
   playPrevious: () => {
@@ -221,6 +281,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTime: 0,
       duration: parseDurationToSeconds(previousSong.duration),
       isPlaying: true,
+      isBuffering: true,
     });
+
+    setTimeout(() => {
+      get().replenishQueueIfNeeded();
+    }, 100);
   },
 }));

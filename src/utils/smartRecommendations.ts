@@ -1,78 +1,76 @@
 /**
  * smartRecommendations.ts
  * =======================
- * SOUND-PROFILE based recommendation engine.
+ * Context-aware recommendation engine for Musick.
  *
- * Core principle: "What SOUNDS like this song?" NOT "What else does this artist have?"
+ * Recommendation Hierarchy:
+ *   Priority 1: SAME ALBUM tracks (prefer unplayed)
+ *   Priority 2: SAME ARTIST top tracks (prefer not in last 20 history)
+ *   Priority 3: RELATED / SIMILAR ARTISTS (matching sound profile, language, sub-genre, mood)
+ *   Priority 4: BROADER GENRE / SOUND-PROFILE from DIFFERENT artists
  *
- * Weighted Scoring System:
- *   same language        +30
- *   shared sub-genre     +25 each
- *   directly similar     +20
- *   bidirectional sim.   +15
- *   shared mood          +10 each
- *   user taste overlap   +15
- *   same artist          +5  (LOW - prevents artist-playlist feel)
- *
- * Diversity Rules:
- *   - Round-robin interleave across artist buckets
- *   - Max 2 total songs from the same artist per batch
- *   - Same artist never placed consecutively back-to-back
+ * Strict Diversity Rules:
+ *   - Never place the same artist more than 2 consecutive times in queue.
+ *   - Maximum 2-3 songs per artist in a 20-song batch.
+ *   - Exclude recently played songs (last 20 history) and existing queued songs.
+ *   - Shuffle ONLY AFTER relevance scoring, never before.
  */
 
-import { searchSongs, getPopularSongs } from "../lib/jiosaavn";
+import { searchSongs, getPopularSongs, getAlbumSongs } from "../lib/jiosaavn";
 import type { Song } from "../store/usePlayerStore";
+import { getDislikedSongs, isSongDisliked } from "../lib/dislikedSongs";
+import { useLibraryStore } from "../store/useLibraryStore";
 
-interface SongProfile {
+export interface SoundProfile {
   language: string;
   genres: string[];
   mood: string[];
   similarArtists: string[];
 }
 
-interface ArtistScore {
-  artist: string;
-  score: number;
-  isSameArtist: boolean;
-}
-
-const ARTIST_PROFILES: Record<string, SongProfile> = {
-  // Punjabi Hip-Hop / Trap / Pop
+export const ARTIST_PROFILES: Record<string, SoundProfile> = {
+  // ── Punjabi Hip-Hop / Trap / Pop ──
   "Karan Aujla": {
     language: "punjabi",
     genres: ["punjabi-hiphop", "desi-trap", "punjabi-rap"],
     mood: ["hype", "swag", "chill"],
-    similarArtists: ["AP Dhillon", "Shubh", "Prem Dhillon", "Sidhu Moosewala", "Gurinder Gill", "Amrit Maan", "Diljit Dosanjh"],
+    similarArtists: ["AP Dhillon", "Shubh", "Prem Dhillon", "Sidhu Moosewala", "Gurinder Gill", "Amrit Maan", "Diljit Dosanjh", "Jerry", "Jordan Sandhu"],
   },
   "AP Dhillon": {
     language: "punjabi",
     genres: ["punjabi-pop", "desi-rnb", "punjabi-hiphop"],
     mood: ["romantic", "chill", "vibes"],
-    similarArtists: ["Karan Aujla", "Shubh", "Gurinder Gill", "Diljit Dosanjh", "Prem Dhillon"],
+    similarArtists: ["Karan Aujla", "Shubh", "Gurinder Gill", "Diljit Dosanjh", "Prem Dhillon", "Arjan Dhillon"],
   },
   "Shubh": {
     language: "punjabi",
     genres: ["punjabi-hiphop", "desi-trap", "punjabi-rap"],
     mood: ["swag", "hype", "chill"],
-    similarArtists: ["Karan Aujla", "AP Dhillon", "Prem Dhillon", "Sidhu Moosewala"],
+    similarArtists: ["Karan Aujla", "AP Dhillon", "Prem Dhillon", "Sidhu Moosewala", "Arjan Dhillon"],
   },
   "Prem Dhillon": {
     language: "punjabi",
     genres: ["punjabi-hiphop", "desi-trap"],
     mood: ["swag", "hype"],
-    similarArtists: ["Karan Aujla", "Shubh", "AP Dhillon", "Sidhu Moosewala"],
+    similarArtists: ["Karan Aujla", "Shubh", "AP Dhillon", "Sidhu Moosewala", "Snappy"],
   },
   "Diljit Dosanjh": {
     language: "punjabi",
     genres: ["punjabi-pop", "bhangra-pop", "punjabi-hiphop"],
     mood: ["energetic", "fun", "romantic"],
-    similarArtists: ["AP Dhillon", "Karan Aujla", "Amrit Maan", "Gurnazar", "Harrdy Sandhu"],
+    similarArtists: ["AP Dhillon", "Karan Aujla", "Amrit Maan", "Gurnazar", "Harrdy Sandhu", "Jordan Sandhu"],
   },
   "Sidhu Moosewala": {
     language: "punjabi",
     genres: ["punjabi-rap", "desi-trap", "punjabi-hiphop"],
     mood: ["raw", "hype", "swag"],
-    similarArtists: ["Karan Aujla", "Shubh", "Prem Dhillon", "Amrit Maan", "Mankirt Aulakh"],
+    similarArtists: ["Karan Aujla", "Shubh", "Prem Dhillon", "Amrit Maan", "Mankirt Aulakh", "Bohemia"],
+  },
+  "Arjan Dhillon": {
+    language: "punjabi",
+    genres: ["punjabi-folk-pop", "punjabi-pop"],
+    mood: ["poetic", "chill", "vibes"],
+    similarArtists: ["Karan Aujla", "AP Dhillon", "Nimrat Khaira", "Amrinder Gill"],
   },
   "Amrit Maan": {
     language: "punjabi",
@@ -84,154 +82,162 @@ const ARTIST_PROFILES: Record<string, SongProfile> = {
     language: "punjabi",
     genres: ["punjabi-pop", "desi-rnb"],
     mood: ["romantic", "chill"],
-    similarArtists: ["AP Dhillon", "Karan Aujla", "Amrit Maan"],
+    similarArtists: ["AP Dhillon", "Karan Aujla", "Shubh"],
   },
   "Harrdy Sandhu": {
     language: "punjabi",
     genres: ["punjabi-pop", "bollywood-pop"],
     mood: ["romantic", "fun"],
-    similarArtists: ["Diljit Dosanjh", "Gurnazar", "Armaan Malik"],
+    similarArtists: ["Diljit Dosanjh", "Gurnazar", "Armaan Malik", "Jassie Gill"],
   },
-  // Desi Hip-Hop / Urdu Trap
+
+  // ── Desi Hip-Hop / Urdu Rap / Pop ──
   "Talha Anjum": {
     language: "urdu",
     genres: ["desi-hiphop", "urdu-rap"],
-    mood: ["swag", "hype"],
-    similarArtists: ["Hasan Raheem", "Faris Shafi", "Young Stunners", "Talhah Yunus"],
+    mood: ["introspective", "swag", "hype"],
+    similarArtists: ["Talhah Yunus", "Young Stunners", "Hasan Raheem", "Faris Shafi", "Umair", "KRSNA", "Seedhe Maut"],
+  },
+  "Talhah Yunus": {
+    language: "urdu",
+    genres: ["desi-hiphop", "urdu-rap"],
+    mood: ["hype", "swag"],
+    similarArtists: ["Talha Anjum", "Young Stunners", "Umair", "KRSNA"],
   },
   "Hasan Raheem": {
     language: "urdu",
-    genres: ["desi-rnb", "urdu-pop"],
+    genres: ["desi-rnb", "urdu-pop", "indie-pop"],
     mood: ["chill", "romantic", "vibes"],
-    similarArtists: ["Talha Anjum", "Ali Sethi", "Omer Daud", "Faris Shafi"],
+    similarArtists: ["Talha Anjum", "Ali Sethi", "Abdul Hannan", "Faris Shafi", "Shae Gill"],
+  },
+  "Abdul Hannan": {
+    language: "urdu",
+    genres: ["indie-pop", "acoustic", "urdu-pop"],
+    mood: ["romantic", "chill", "soulful"],
+    similarArtists: ["Hasan Raheem", "Ali Sethi", "Kaifi Khalil", "Anuv Jain"],
+  },
+  "Kaifi Khalil": {
+    language: "urdu",
+    genres: ["indie-pop", "balochi-fusion", "folk-pop"],
+    mood: ["soulful", "sad", "romantic"],
+    similarArtists: ["Abdul Hannan", "Ali Sethi", "Hasan Raheem", "Arijit Singh"],
   },
   "Faris Shafi": {
     language: "urdu",
     genres: ["desi-hiphop", "urdu-rap"],
-    mood: ["hype", "swag"],
-    similarArtists: ["Talha Anjum", "Hasan Raheem", "Young Stunners"],
+    mood: ["hype", "swag", "raw"],
+    similarArtists: ["Talha Anjum", "Hasan Raheem", "Young Stunners", "Seedhe Maut"],
   },
-  "Ali Sethi": {
-    language: "urdu",
-    genres: ["classical-fusion", "ghazal", "indie-pop"],
-    mood: ["soulful", "romantic"],
-    similarArtists: ["Hasan Raheem", "Shae Gill", "Arooj Aftab", "Arijit Singh"],
+  "KRSNA": {
+    language: "hindi",
+    genres: ["desi-hiphop", "hindi-rap", "lyrical-hiphop"],
+    mood: ["hype", "bars", "raw"],
+    similarArtists: ["Seedhe Maut", "Raftaar", "Talha Anjum", "Divine", "BADSHAH"],
   },
-  // Hindi Bollywood / Romantic
+  "Seedhe Maut": {
+    language: "hindi",
+    genres: ["desi-hiphop", "hindi-rap", "drill"],
+    mood: ["hype", "raw", "energetic"],
+    similarArtists: ["KRSNA", "Raftaar", "Divine", "Prabh Deep", "Talha Anjum"],
+  },
+  "Divine": {
+    language: "hindi",
+    genres: ["desi-hiphop", "gully-rap"],
+    mood: ["hype", "swag", "raw"],
+    similarArtists: ["Seedhe Maut", "KRSNA", "Raftaar", "Emiway Bantai", "MC Stan"],
+  },
+
+  // ── Hindi Bollywood / Acoustic / Romantic ──
   "Arijit Singh": {
     language: "hindi",
-    genres: ["bollywood", "romantic-pop", "indie-pop"],
+    genres: ["bollywood", "romantic-pop", "soulful"],
     mood: ["sad", "romantic", "soulful"],
-    similarArtists: ["Jubin Nautiyal", "Atif Aslam", "Darshan Raval", "KK", "Rahat Fateh Ali Khan"],
+    similarArtists: ["Jubin Nautiyal", "Atif Aslam", "Darshan Raval", "KK", "Pritam", "Mohit Chauhan", "Vishal Mishra"],
   },
   "Jubin Nautiyal": {
     language: "hindi",
     genres: ["bollywood", "romantic-pop"],
     mood: ["romantic", "sad"],
-    similarArtists: ["Arijit Singh", "Darshan Raval", "Armaan Malik", "Atif Aslam"],
+    similarArtists: ["Arijit Singh", "Darshan Raval", "Armaan Malik", "Atif Aslam", "Vishal Mishra"],
   },
   "Darshan Raval": {
     language: "hindi",
     genres: ["indie-pop", "romantic-pop"],
     mood: ["romantic", "chill"],
-    similarArtists: ["Jubin Nautiyal", "Arijit Singh", "Armaan Malik"],
+    similarArtists: ["Jubin Nautiyal", "Arijit Singh", "Armaan Malik", "Anuv Jain"],
   },
   "Atif Aslam": {
     language: "hindi",
     genres: ["bollywood", "romantic-pop", "qawwali-pop"],
     mood: ["romantic", "soulful", "sad"],
-    similarArtists: ["Arijit Singh", "Rahat Fateh Ali Khan", "Jubin Nautiyal"],
+    similarArtists: ["Arijit Singh", "Rahat Fateh Ali Khan", "Jubin Nautiyal", "Mustafa Zahid"],
   },
-  "Armaan Malik": {
+  "Anuv Jain": {
     language: "hindi",
-    genres: ["indie-pop", "bollywood", "romantic-pop"],
-    mood: ["romantic", "upbeat"],
-    similarArtists: ["Jubin Nautiyal", "Darshan Raval"],
+    genres: ["indie-acoustic", "folk-pop"],
+    mood: ["chill", "romantic", "soulful"],
+    similarArtists: ["Prateek Kuhad", "Darshan Raval", "Jasleen Royal", "Zaeden"],
   },
-  // English Pop / Hip-Hop
+  "Prateek Kuhad": {
+    language: "hindi",
+    genres: ["indie-acoustic", "folk-pop"],
+    mood: ["chill", "romantic", "melancholy"],
+    similarArtists: ["Anuv Jain", "Jasleen Royal", "Zaeden", "When Chai Met Toast"],
+  },
+
+  // ── English Pop / R&B / Hip-Hop ──
   "The Weeknd": {
     language: "english",
     genres: ["rnb", "synth-pop", "dark-pop", "pop"],
     mood: ["dark", "cinematic", "late-night"],
-    similarArtists: ["Drake", "Post Malone", "Future", "NAV", "Travis Scott"],
+    similarArtists: ["Drake", "Post Malone", "Travis Scott", "Future", "Frank Ocean", "Dua Lipa"],
   },
   "Drake": {
     language: "english",
     genres: ["hiphop", "rnb", "trap"],
-    mood: ["swag", "vibes", "introspective"],
-    similarArtists: ["The Weeknd", "Travis Scott", "Future", "21 Savage", "Lil Baby"],
+    mood: ["swag", "vibes", "late-night"],
+    similarArtists: ["The Weeknd", "Travis Scott", "Future", "21 Savage", "Kendrick Lamar", "J. Cole"],
   },
   "Post Malone": {
     language: "english",
     genres: ["pop", "trap", "rnb"],
     mood: ["chill", "sad", "upbeat"],
-    similarArtists: ["The Weeknd", "Drake", "Future", "Juice WRLD"],
+    similarArtists: ["The Weeknd", "Drake", "Juice WRLD", "Swae Lee", "Justin Bieber"],
   },
   "Travis Scott": {
     language: "english",
     genres: ["trap", "hiphop", "psychedelic-rap"],
     mood: ["hype", "dark", "cinematic"],
-    similarArtists: ["Drake", "The Weeknd", "Young Thug", "Future", "Kid Cudi"],
+    similarArtists: ["Drake", "The Weeknd", "Future", "Playboi Carti", "Don Toliver", "Kid Cudi"],
+  },
+  "Taylor Swift": {
+    language: "english",
+    genres: ["pop", "synth-pop", "indie-folk"],
+    mood: ["romantic", "melancholy", "upbeat"],
+    similarArtists: ["Olivia Rodrigo", "Sabrina Carpenter", "Billie Eilish", "Gracie Abrams", "Lana Del Rey"],
+  },
+  "Billie Eilish": {
+    language: "english",
+    genres: ["alt-pop", "indie-pop", "dark-pop"],
+    mood: ["moody", "chill", "cinematic"],
+    similarArtists: ["Lana Del Rey", "Olivia Rodrigo", "Taylor Swift", "Finneas", "Lorde"],
   },
 };
 
-function normalizeArtist(artist: string): string {
-  return artist.split(/,|feat\.|ft\.|&/i)[0].trim();
+export function normalizeArtist(artist: string): string {
+  return artist.split(/,\s*|\s+&\s+|\s+feat\.?\s+|\s+ft\.?\s+|\s+featuring\s+|\s*\/\s*|\s*;\s*/i)[0].trim();
 }
 
-function getProfileForArtist(name: string): SongProfile | null {
+export function getProfileForArtist(name: string): SoundProfile | null {
   const norm = normalizeArtist(name);
   if (ARTIST_PROFILES[norm]) return ARTIST_PROFILES[norm];
   const key = Object.keys(ARTIST_PROFILES).find(
-    (k) => k.toLowerCase() === norm.toLowerCase() ||
-           k.toLowerCase().includes(norm.toLowerCase()) ||
-           norm.toLowerCase().includes(k.toLowerCase())
+    (k) =>
+      k.toLowerCase() === norm.toLowerCase() ||
+      k.toLowerCase().includes(norm.toLowerCase()) ||
+      norm.toLowerCase().includes(k.toLowerCase())
   );
   return key ? ARTIST_PROFILES[key] : null;
-}
-
-function scoreArtistForSong(
-  candidate: string,
-  primaryArtist: string,
-  primaryProfile: SongProfile | null,
-  userTopArtists: string[]
-): ArtistScore {
-  let score = 0;
-  const normalized = normalizeArtist(candidate);
-  const isSameArtist = normalized.toLowerCase() === primaryArtist.toLowerCase();
-
-  // Same artist -> LOW score (+5). We intentionally discourage artist playlists.
-  if (isSameArtist) {
-    return { artist: candidate, score: 5, isSameArtist: true };
-  }
-
-  if (!primaryProfile) {
-    if (userTopArtists.some((a) => a.toLowerCase() === normalized.toLowerCase())) score += 15;
-    return { artist: candidate, score, isSameArtist: false };
-  }
-
-  const cp = getProfileForArtist(normalized);
-
-  // Directly listed similar artist
-  if (primaryProfile.similarArtists.some((a) => a.toLowerCase() === normalized.toLowerCase())) score += 20;
-
-  if (cp) {
-    // Same language -> HIGH weight (+30)
-    if (cp.language === primaryProfile.language) score += 30;
-    // Shared sub-genres -> HIGH weight (+25 each)
-    const sharedGenres = cp.genres.filter((g) => primaryProfile.genres.includes(g));
-    score += sharedGenres.length * 25;
-    // Shared mood -> MEDIUM-HIGH weight (+10 each)
-    const sharedMood = cp.mood.filter((m) => primaryProfile.mood.includes(m));
-    score += sharedMood.length * 10;
-    // Bidirectional similarity check (+15)
-    if (cp.similarArtists.some((a) => a.toLowerCase() === primaryArtist.toLowerCase())) score += 15;
-  }
-
-  // User taste overlap -> MEDIUM (+15)
-  if (userTopArtists.some((a) => a.toLowerCase() === normalized.toLowerCase())) score += 15;
-
-  return { artist: candidate, score, isSameArtist: false };
 }
 
 function shuffleArray<T>(array: T[]): T[] {
@@ -247,6 +253,16 @@ function getUserTopArtists(): string[] {
   if (typeof localStorage === "undefined") return [];
   const prefStr = localStorage.getItem("musick-pref-artists") || "";
   const prefArtists = prefStr.split(",").map((s) => s.trim()).filter(Boolean);
+  const libraryState = useLibraryStore.getState();
+  const likedArtists = Object.values(libraryState.likedSongs || {})
+    .slice(0, 10)
+    .map((s) => normalizeArtist(s.artist || ""))
+    .filter(Boolean);
+  const recentArtists = (libraryState.recentlyPlayed || [])
+    .slice(0, 10)
+    .map((s) => normalizeArtist(s.artist || ""))
+    .filter(Boolean);
+
   try {
     const topTracks = JSON.parse(localStorage.getItem("musick-top-tracks") || "[]");
     const trackArtists: string[] = topTracks
@@ -254,73 +270,119 @@ function getUserTopArtists(): string[] {
       .slice(0, 8)
       .map((t: { artist: string }) => normalizeArtist(t.artist || ""))
       .filter(Boolean);
-    return [...new Set([...prefArtists, ...trackArtists])];
+    return [...new Set([...recentArtists.slice(0, 4), ...likedArtists.slice(0, 4), ...prefArtists, ...trackArtists])];
   } catch {
-    return prefArtists;
+    return [...new Set([...recentArtists, ...likedArtists, ...prefArtists])];
   }
 }
 
-async function fetchArtistSongs(artistName: string, limit = 8): Promise<Song[]> {
-  try {
-    return await searchSongs(artistName, limit);
-  } catch {
-    return [];
-  }
+function getUserSelectedGenres(): string[] {
+  if (typeof localStorage === "undefined") return [];
+  const genresStr = localStorage.getItem("musick-pref-genres") || localStorage.getItem("musick-pref-genre") || "";
+  return genresStr.split(",").map((s) => s.trim()).filter(Boolean);
 }
 
 /**
- * Interleaves songs from different artists in round-robin order.
- * Ensures:
- * 1. No 2 consecutive songs are from the same artist.
- * 2. Maximum `maxPerArtist` (default 2) songs per artist in the final set.
+ * Score a song item based on our weighted context rules:
+ * 1. Same Album: +100 (Priority 1)
+ * 2. Same Artist: +50 (Priority 2)
+ * 3. Related Artist listed: +35 (Priority 3)
+ * 4. Language & Genre match: +20 to +40 (Priority 3/4)
+ * 5. General match: +10
  */
-function interleaveByArtist(songs: Song[], maxPerArtist = 2): Song[] {
-  const buckets: Map<string, Song[]> = new Map();
-  for (const song of songs) {
-    const a = normalizeArtist(song.artist || "Unknown");
-    if (!buckets.has(a)) buckets.set(a, []);
-    buckets.get(a)!.push(song);
+function scoreSong(
+  candidate: Song,
+  currentSong: Song | null,
+  primaryProfile: SoundProfile | null,
+  userTopArtists: string[],
+  recentArtistsWeighted: Map<string, number>,
+  likedArtistsSet: Set<string>
+): number {
+  const candArtistNorm = normalizeArtist(candidate.artist || "").toLowerCase();
+
+  // Base score boosted by recent plays & liked songs (recency weighted higher)
+  let score = 15 + (recentArtistsWeighted.get(candArtistNorm) || 0);
+  if (likedArtistsSet.has(candArtistNorm)) score += 20;
+  if (userTopArtists.some((a) => a.toLowerCase() === candArtistNorm)) {
+    score += 15;
   }
 
+  if (!currentSong) return score;
+
+  const currentArtistNorm = normalizeArtist(currentSong.artist || "").toLowerCase();
+  const isSameArtist = currentArtistNorm === candArtistNorm;
+
+  // Priority 1: Same Album
+  if (
+    currentSong.album &&
+    candidate.album &&
+    currentSong.album.toLowerCase().trim() === candidate.album.toLowerCase().trim()
+  ) {
+    return 100 + score;
+  }
+
+  // Priority 2: Same Artist
+  if (isSameArtist) {
+    return 50 + score;
+  }
+
+  if (primaryProfile) {
+    const isDirectlySimilar = primaryProfile.similarArtists.some(
+      (a) => normalizeArtist(a).toLowerCase() === candArtistNorm
+    );
+    if (isDirectlySimilar) {
+      score += 35; // Priority 3
+    }
+
+    const candProfile = getProfileForArtist(candidate.artist);
+    if (candProfile) {
+      if (candProfile.language === primaryProfile.language) score += 20;
+      const sharedGenres = candProfile.genres.filter((g) => primaryProfile.genres.includes(g));
+      score += sharedGenres.length * 15;
+    }
+  }
+
+  return score;
+}
+
+/**
+ * Interleave songs enforcing strict diversity rules:
+ * 1. Never play same artist >2 consecutive times.
+ * 2. Maximum `maxPerArtist` (default 2-3) songs per artist in total batch.
+ * 3. Shuffles songs within same score tier AFTER scoring.
+ */
+function interleaveWithDiversity(scoredSongs: Array<{ song: Song; score: number }>, maxPerArtist = 3): Song[] {
+  // Group by score tiers (Priority 1: >=90, Priority 2: 45-89, Priority 3: 30-44, Priority 4: <30)
+  const tier1 = shuffleArray(scoredSongs.filter((s) => s.score >= 90).map((s) => s.song));
+  const tier2 = shuffleArray(scoredSongs.filter((s) => s.score >= 45 && s.score < 90).map((s) => s.song));
+  const tier3 = shuffleArray(scoredSongs.filter((s) => s.score >= 30 && s.score < 45).map((s) => s.song));
+  const tier4 = shuffleArray(scoredSongs.filter((s) => s.score < 30).map((s) => s.song));
+
+  // Ordered candidate list preserving weighted tier hierarchy
+  const orderedCandidates = [...tier1, ...tier2, ...tier3, ...tier4];
+
   const result: Song[] = [];
-  const artistKeys = shuffleArray([...buckets.keys()]);
-  const usage: Record<string, number> = {};
+  const artistCount: Record<string, number> = {};
 
-  let rounds = 0;
-  while (result.length < 25 && rounds < 60) {
-    rounds++;
-    let added = false;
-    for (const artistKey of artistKeys) {
-      const bucket = buckets.get(artistKey);
-      if (!bucket || bucket.length === 0) continue;
-      if ((usage[artistKey] || 0) >= maxPerArtist) continue;
+  for (const song of orderedCandidates) {
+    const artist = normalizeArtist(song.artist || "Unknown").toLowerCase();
+    const currentCount = artistCount[artist] || 0;
 
-      // Check last inserted artist to avoid consecutive duplicate artists
-      if (result.length > 0) {
-        const lastArtist = normalizeArtist(result[result.length - 1].artist || "");
-        if (lastArtist.toLowerCase() === artistKey.toLowerCase()) continue;
-      }
+    if (currentCount >= maxPerArtist) continue;
 
-      const song = bucket.shift()!;
-      result.push(song);
-      usage[artistKey] = (usage[artistKey] || 0) + 1;
-      added = true;
-    }
-
-    // Fallback pass if strictly enforcing non-consecutive blocked all remaining songs
-    if (!added) {
-      for (const artistKey of artistKeys) {
-        const bucket = buckets.get(artistKey);
-        if (!bucket || bucket.length === 0) continue;
-        if ((usage[artistKey] || 0) >= maxPerArtist) continue;
-        const song = bucket.shift()!;
-        result.push(song);
-        usage[artistKey] = (usage[artistKey] || 0) + 1;
-        added = true;
-        break;
+    // Prevent more than 2 consecutive songs by the same artist
+    if (result.length >= 2) {
+      const prev1 = normalizeArtist(result[result.length - 1].artist || "").toLowerCase();
+      const prev2 = normalizeArtist(result[result.length - 2].artist || "").toLowerCase();
+      if (prev1 === artist && prev2 === artist) {
+        continue;
       }
     }
-    if (!added) break;
+
+    result.push(song);
+    artistCount[artist] = currentCount + 1;
+
+    if (result.length >= 25) break;
   }
 
   return result;
@@ -336,16 +398,16 @@ function dedupAndClean(songs: Song[], avoidIds: Set<string>): Song[] {
     })
     .map((s) => ({
       ...s,
-      title: s.title
-        .replace(/\s*\(official.*?\)\s*/gi, "")
-        .replace(/\s*\[official.*?\]\s*/gi, "")
-        .trim() || s.title,
+      title:
+        s.title
+          .replace(/\s*\(official.*?\)\s*/gi, "")
+          .replace(/\s*\[official.*?\]\s*/gi, "")
+          .trim() || s.title,
     }));
 }
 
 /**
- * Get smart recommendations for autoplay radio.
- * Answers: "What SOUNDS like this song?" - not "What else does this artist have?"
+ * Generate Context-Aware Smart Recommendations for Queue / Radio.
  */
 export async function getSmartRecommendations(
   currentSong: Song | null,
@@ -353,61 +415,115 @@ export async function getSmartRecommendations(
   excludeIds: Set<string> = new Set()
 ): Promise<Song[]> {
   try {
+    const libraryState = useLibraryStore.getState();
+    const userId = libraryState.user?.id;
+    const disliked = getDislikedSongs(userId);
+
     const avoidIds = new Set<string>(excludeIds);
     if (currentSong?.videoId) avoidIds.add(currentSong.videoId);
     history.slice(0, 20).forEach((s) => s.videoId && avoidIds.add(s.videoId));
+    (libraryState.recentlyPlayed || []).slice(0, 20).forEach((s) => s.videoId && avoidIds.add(s.videoId));
+    disliked.forEach((d) => d.videoId && avoidIds.add(d.videoId));
 
-    const primaryArtist = currentSong?.artist ? normalizeArtist(currentSong.artist) : null;
+    // Weight recent plays higher (index 0 = most recent)
+    const recentArtistsWeighted = new Map<string, number>();
+    const combinedRecent = [...(libraryState.recentlyPlayed || []), ...history].slice(0, 20);
+    combinedRecent.forEach((s, idx) => {
+      const norm = normalizeArtist(s.artist || "").toLowerCase();
+      if (!norm) return;
+      const weight = Math.max(2, 24 - idx);
+      recentArtistsWeighted.set(norm, (recentArtistsWeighted.get(norm) || 0) + weight);
+    });
+
+    const likedSongs = Object.values(libraryState.likedSongs || {});
+    const likedArtistsSet = new Set(
+      likedSongs.map((s) => normalizeArtist(s.artist || "").toLowerCase()).filter(Boolean)
+    );
+
+    const primaryArtist = currentSong?.artist
+      ? normalizeArtist(currentSong.artist)
+      : combinedRecent[0]?.artist
+      ? normalizeArtist(combinedRecent[0].artist)
+      : "";
     const primaryProfile = primaryArtist ? getProfileForArtist(primaryArtist) : null;
     const userTopArtists = getUserTopArtists();
+    const selectedGenres = getUserSelectedGenres();
 
-    // Pool of candidates: all known profile artists + user top artists + similar artists
-    const candidates = new Set<string>([
-      ...Object.keys(ARTIST_PROFILES),
-      ...userTopArtists,
-      ...(primaryProfile?.similarArtists || []),
+    // ── STEP 1: PRIORITY 1 — Same Album Tracks ──
+    const albumPromise = currentSong?.album
+      ? getAlbumSongs(currentSong.album, currentSong.artist)
+      : Promise.resolve([]);
+
+    // ── STEP 2: PRIORITY 2 — Same Artist / Top Weighted Artist Tracks ──
+    const seedArtist = primaryArtist || userTopArtists[0] || "";
+    const sameArtistPromise = seedArtist
+      ? searchSongs(`${seedArtist} songs`, 8)
+      : Promise.resolve([]);
+
+    // ── STEP 3: PRIORITY 3 & 4 — Related / Discovery Artists & Genres ──
+    let relatedArtistNames = primaryProfile?.similarArtists || [];
+    if (relatedArtistNames.length === 0) {
+      relatedArtistNames = userTopArtists.length > 0
+        ? userTopArtists
+        : ["Arijit Singh", "Karan Aujla", "The Weeknd", "AP Dhillon", "Shubh", "Talha Anjum"];
+    }
+
+    const relatedPromises = relatedArtistNames.slice(0, 5).map((a) => searchSongs(`${a} hits`, 6));
+    const genrePromise = selectedGenres.length > 0
+      ? searchSongs(`${selectedGenres[0]} hits`, 8)
+      : Promise.resolve([]);
+    const popularPromise = getPopularSongs();
+
+    // Fetch all in parallel
+    const [albumSongs, sameArtistSongs, genreSongs, popularSongs, ...relatedBatches] = await Promise.all([
+      albumPromise,
+      sameArtistPromise,
+      genrePromise,
+      popularPromise,
+      ...relatedPromises,
     ]);
 
-    // Score candidates by genre, language, mood, and similarity (same artist gets low score)
-    const scored: ArtistScore[] = [...candidates]
-      .map((a) => scoreArtistForSong(a, primaryArtist || "", primaryProfile, userTopArtists))
-      .filter((s) => s.score > 0)
-      .sort((a, b) => {
-        // Different artists with high similarity score come first!
-        if (a.isSameArtist !== b.isSameArtist) return a.isSameArtist ? 1 : -1;
-        return b.score - a.score;
-      });
+    const relatedSongs = (relatedBatches as Song[][]).flat();
 
-    // Top recommended artists (different artists first)
-    const otherArtists = scored.filter((s) => !s.isSameArtist).slice(0, 7).map((s) => s.artist);
-    const sameArtist = scored.find((s) => s.isSameArtist);
+    // Pool all candidates together
+    const allCandidates = [
+      ...albumSongs,
+      ...sameArtistSongs,
+      ...relatedSongs,
+      ...genreSongs,
+      ...popularSongs,
+    ].filter((s) => !isSongDisliked(s, disliked));
 
-    const fetchList = [...otherArtists];
-    // Insert 1 entry for the same artist at position 2 or 3 so it's not dominant
-    if (sameArtist) {
-      fetchList.splice(Math.min(2, fetchList.length), 0, sameArtist.artist);
+    // Clean and remove duplicates against current song, history, and disliked
+    const uniquePool = dedupAndClean(allCandidates, avoidIds);
+
+    // Score all candidates based on context + recency weighting
+    const scoredList = uniquePool.map((song) => ({
+      song,
+      score: scoreSong(song, currentSong, primaryProfile, userTopArtists, recentArtistsWeighted, likedArtistsSet),
+    }));
+
+    // Interleave with strict artist diversity rules (max 2-3 per artist, no >2 consecutive)
+    const result = interleaveWithDiversity(scoredList, 3);
+
+    // Fallback to popular tracks for new users with no history
+    if (result.length === 0 && popularSongs.length > 0) {
+      return dedupAndClean(
+        popularSongs.filter((s) => !isSongDisliked(s, disliked)),
+        avoidIds
+      ).slice(0, 20);
     }
-    if (fetchList.length === 0) {
-      fetchList.push("Arijit Singh", "Karan Aujla", "The Weeknd", "AP Dhillon");
-    }
 
-    // Fetch songs for recommended artists in parallel
-    const batches = await Promise.all(fetchList.slice(0, 6).map((a) => fetchArtistSongs(a, 8)));
-    const popular = await getPopularSongs();
-
-    // Round-robin interleave to ensure variety and no back-to-back same artist
-    const interleaved = interleaveByArtist([...batches.flat(), ...popular], 2);
-
-    return dedupAndClean(interleaved, avoidIds).slice(0, 20);
+    return result.slice(0, 20);
   } catch (err) {
-    console.error("[smartRecommendations] Failed:", err);
+    console.error("[smartRecommendations] Error generating recommendations:", err);
     return [];
   }
 }
 
 /**
  * Get related songs for the Search page "Related Songs" section.
- * Strictly excludes the current song's artist to show similar sounding tracks by OTHER artists.
+ * Strictly excludes current song's artist to show similar-sounding tracks by other artists.
  */
 export async function getRelatedSongs(song: Song, limit = 12): Promise<Song[]> {
   try {
@@ -420,20 +536,26 @@ export async function getRelatedSongs(song: Song, limit = 12): Promise<Song[]> {
       ...(primaryProfile?.similarArtists || []),
     ]);
 
-    const topArtists = [...candidates]
-      .map((a) => scoreArtistForSong(a, primaryArtist, primaryProfile, userTopArtists))
-      .filter((s) => s.score > 0 && !s.isSameArtist) // Exclude same artist
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 5)
-      .map((s) => s.artist);
+    const topSimilarArtists = [...candidates]
+      .filter((a) => normalizeArtist(a).toLowerCase() !== primaryArtist.toLowerCase())
+      .slice(0, 5);
 
-    const batches = await Promise.all(topArtists.map((a) => fetchArtistSongs(a, 6)));
-    const interleaved = interleaveByArtist(batches.flat(), 2);
     const avoidIds = new Set<string>([song.videoId]);
+    const disliked = getDislikedSongs(useLibraryStore.getState().user?.id);
+    const batches = await Promise.all(topSimilarArtists.map((a) => searchSongs(`${a} songs`, 6)));
+    const scored = batches
+      .flat()
+      .filter((s) => !isSongDisliked(s, disliked))
+      .map((s) => ({
+        song: s,
+        score: scoreSong(s, song, primaryProfile, userTopArtists, new Map(), new Set()),
+      }));
+
+    const interleaved = interleaveWithDiversity(scored, 2);
 
     return dedupAndClean(interleaved, avoidIds).slice(0, limit);
   } catch (err) {
-    console.error("[getRelatedSongs] Failed:", err);
+    console.error("[getRelatedSongs] Error:", err);
     return [];
   }
 }

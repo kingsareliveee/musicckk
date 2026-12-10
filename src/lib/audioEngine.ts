@@ -1,35 +1,45 @@
 /**
  * AudioEngine — Singleton audio playback module.
  *
- * Creates exactly ONE HTMLAudioElement at module load time.
- * This element lives outside React's component tree, so it is
- * never unmounted/remounted during route navigation.
+ * Creates exactly ONE HTMLAudioElement for the entire application lifecycle.
+ * This element lives outside React's component tree, so it is never
+ * unmounted/remounted during route navigation or state changes.
  *
- * All playback control flows through this module.
+ * All playback control and resilience flows through this module.
  */
 
 export interface AudioEngineCallbacks {
   onTimeUpdate?: (currentTime: number) => void;
   onDurationChange?: (duration: number) => void;
   onCanPlay?: () => void;
+  onCanPlayThrough?: () => void;
   onLoadStart?: () => void;
+  onLoadedMetadata?: (duration: number) => void;
   onEnded?: () => void;
   onError?: (error: string) => void;
   onPlay?: () => void;
+  onPlaying?: () => void;
   onPause?: () => void;
+  onWaiting?: () => void;
+  onStalled?: () => void;
+  onStallTimeout?: () => void;
 }
 
 class AudioEngineClass {
   private audio: HTMLAudioElement;
   private callbacks: AudioEngineCallbacks = {};
   private currentVideoId: string | null = null;
+  private stallTimeoutId: number | null = null;
+  private isBufferingState = false;
 
   constructor() {
     this.audio = new Audio();
     this.audio.preload = "auto";
 
-    // Wire up native audio events → callbacks
+    // Wire up all native audio events → callbacks & resilience
     this.audio.addEventListener("timeupdate", () => {
+      this.clearStallWatchdog();
+      this.isBufferingState = false;
       this.callbacks.onTimeUpdate?.(this.audio.currentTime);
     });
 
@@ -39,8 +49,22 @@ class AudioEngineClass {
       }
     });
 
+    this.audio.addEventListener("loadedmetadata", () => {
+      if (this.audio.duration && isFinite(this.audio.duration)) {
+        this.callbacks.onLoadedMetadata?.(this.audio.duration);
+      }
+    });
+
     this.audio.addEventListener("canplay", () => {
+      this.clearStallWatchdog();
+      this.isBufferingState = false;
       this.callbacks.onCanPlay?.();
+    });
+
+    this.audio.addEventListener("canplaythrough", () => {
+      this.clearStallWatchdog();
+      this.isBufferingState = false;
+      this.callbacks.onCanPlayThrough?.();
     });
 
     this.audio.addEventListener("loadstart", () => {
@@ -48,13 +72,17 @@ class AudioEngineClass {
     });
 
     this.audio.addEventListener("ended", () => {
+      this.clearStallWatchdog();
+      this.isBufferingState = false;
       this.callbacks.onEnded?.();
     });
 
     this.audio.addEventListener("error", () => {
+      this.clearStallWatchdog();
+      this.isBufferingState = false;
       const mediaError = this.audio.error;
       const message = mediaError
-        ? `MediaError code ${mediaError.code}: ${mediaError.message || "Unknown error"}`
+        ? `MediaError code ${mediaError.code}: ${mediaError.message || "Network or decoding error"}`
         : "Unknown audio error";
       this.callbacks.onError?.(message);
     });
@@ -63,11 +91,64 @@ class AudioEngineClass {
       this.callbacks.onPlay?.();
     });
 
+    this.audio.addEventListener("playing", () => {
+      this.clearStallWatchdog();
+      this.isBufferingState = false;
+      this.callbacks.onPlaying?.();
+    });
+
     this.audio.addEventListener("pause", () => {
+      this.clearStallWatchdog();
+      this.isBufferingState = false;
       this.callbacks.onPause?.();
     });
 
-    // AudioEngine element created
+    this.audio.addEventListener("waiting", () => {
+      this.isBufferingState = true;
+      this.callbacks.onWaiting?.();
+      this.startStallWatchdog();
+    });
+
+    this.audio.addEventListener("stalled", () => {
+      this.isBufferingState = true;
+      this.callbacks.onStalled?.();
+      this.startStallWatchdog();
+    });
+
+    this.audio.addEventListener("emptied", () => {
+      this.clearStallWatchdog();
+      this.isBufferingState = false;
+    });
+
+    this.audio.addEventListener("abort", () => {
+      this.clearStallWatchdog();
+      this.isBufferingState = false;
+    });
+  }
+
+  /**
+   * Watchdog timer: If audio is stalled/waiting for >7 seconds while meant to be playing,
+   * trigger onStallTimeout so AudioProvider can initiate stream recovery.
+   */
+  private startStallWatchdog() {
+    if (this.stallTimeoutId !== null) return;
+    // Only monitor if audio is not paused/ended
+    if (this.audio.paused || this.audio.ended) return;
+
+    this.stallTimeoutId = window.setTimeout(() => {
+      this.stallTimeoutId = null;
+      if (!this.audio.paused && !this.audio.ended && this.audio.readyState < 3) {
+        console.warn("[AudioEngine] Playback stalled timeout detected. Triggering recovery...");
+        this.callbacks.onStallTimeout?.();
+      }
+    }, 7000);
+  }
+
+  private clearStallWatchdog() {
+    if (this.stallTimeoutId !== null) {
+      window.clearTimeout(this.stallTimeoutId);
+      this.stallTimeoutId = null;
+    }
   }
 
   /**
@@ -79,29 +160,63 @@ class AudioEngineClass {
 
   /**
    * Load a new stream URL for the given videoId.
-   * Skips if the same videoId is already loaded (prevents duplicate stream requests).
+   * Skips if the same videoId is already loaded and ready.
    */
-  load(videoId: string, streamUrl: string) {
-    if (this.currentVideoId === videoId) {
+  load(videoId: string, streamUrl: string, force = false) {
+    if (!force && this.currentVideoId === videoId && this.audio.src === streamUrl) {
       return;
     }
 
+    this.clearStallWatchdog();
     this.currentVideoId = videoId;
     this.audio.src = streamUrl;
     this.audio.load();
   }
 
   /**
-   * Start playback. Returns a promise that resolves when playback starts.
+   * Reload an active or broken stream and restore playback position.
+   */
+  async reloadStream(
+    videoId: string,
+    streamUrl: string,
+    resumeTime = 0,
+    autoPlay = true
+  ): Promise<void> {
+    this.clearStallWatchdog();
+    this.currentVideoId = videoId;
+    this.audio.pause();
+    this.audio.src = streamUrl;
+    this.audio.load();
+
+    if (resumeTime > 0 && isFinite(resumeTime)) {
+      const applyResumeTime = () => {
+        try {
+          if (resumeTime > 0 && isFinite(resumeTime) && this.audio.duration && resumeTime < this.audio.duration) {
+            this.audio.currentTime = resumeTime;
+          }
+        } catch {}
+      };
+
+      this.audio.addEventListener("loadedmetadata", applyResumeTime, { once: true });
+      this.audio.addEventListener("canplay", applyResumeTime, { once: true });
+    }
+
+    if (autoPlay) {
+      await this.play();
+    }
+  }
+
+  /**
+   * Start playback. Handles interrupted play() promises safely.
    */
   async play(): Promise<void> {
     try {
       await this.audio.play();
     } catch (err: any) {
-      // AbortError is normal (e.g. play interrupted by new load)
-      if (err.name !== "AbortError") {
-        console.error("[AudioEngine] play error:", err);
-        this.callbacks.onError?.(`Playback failed: ${err.message}`);
+      // AbortError is normal when play() is superseded by rapid skip/pause
+      if (err?.name !== "AbortError") {
+        console.warn("[AudioEngine] Play request failed:", err?.message || err);
+        this.callbacks.onError?.(`Playback failed: ${err?.message || "Error starting playback"}`);
       }
     }
   }
@@ -110,6 +225,7 @@ class AudioEngineClass {
    * Pause playback.
    */
   pause() {
+    this.clearStallWatchdog();
     this.audio.pause();
   }
 
@@ -165,13 +281,46 @@ class AudioEngineClass {
   }
 
   /**
+   * Check if the audio is actively playing.
+   */
+  isPlaying(): boolean {
+    return !this.audio.paused && !this.audio.ended && this.audio.readyState > 1;
+  }
+
+  /**
+   * Check if the audio is in a buffering state.
+   */
+  isBuffering(): boolean {
+    return this.isBufferingState;
+  }
+
+  /**
+   * Subscribe to native audio events. Returns an unsubscribe function.
+   */
+  on(event: string, handler: () => void): () => void {
+    this.audio.addEventListener(event, handler);
+    return () => {
+      this.audio.removeEventListener(event, handler);
+    };
+  }
+
+  /**
+   * Get direct reference to the audio element.
+   */
+  getAudioElement(): HTMLAudioElement {
+    return this.audio;
+  }
+
+  /**
    * Unload current source.
    */
   unload() {
+    this.clearStallWatchdog();
     this.audio.pause();
     this.audio.removeAttribute("src");
-    this.audio.load(); // reset the element
+    this.audio.load();
     this.currentVideoId = null;
+    this.isBufferingState = false;
   }
 
   /**

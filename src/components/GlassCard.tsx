@@ -4,6 +4,7 @@ import { Play } from "lucide-react";
 import { cn } from "../utils/cn";
 import { SongContextMenu } from "./SongContextMenu";
 import type { Song } from "../store/usePlayerStore";
+import { getOptimizedImageUrl } from "../utils/imageOptimizer";
 
 interface GlassCardProps {
   title: string;
@@ -12,6 +13,8 @@ interface GlassCardProps {
   className?: string;
   onClick?: () => void;
   song?: Song;
+  subtitleSecondary?: string;
+  actionSlot?: React.ReactNode;
 }
 
 export const GlassCard: React.FC<GlassCardProps> = ({
@@ -21,7 +24,13 @@ export const GlassCard: React.FC<GlassCardProps> = ({
   className,
   onClick,
   song,
+  subtitleSecondary,
+  actionSlot,
 }) => {
+  const optimizedSrc = getOptimizedImageUrl(
+    imageUrl || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=250&q=75&auto=format&fit=crop",
+    "md"
+  );
   return (
     <motion.div
       whileHover={{ y: -5, scale: 1.02 }}
@@ -46,29 +55,31 @@ export const GlassCard: React.FC<GlassCardProps> = ({
       {/* Artwork */}
       <div className="relative aspect-square rounded-xl overflow-hidden mb-3">
         <img
-          src={imageUrl || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?q=80&w=300&auto=format&fit=crop"}
+          src={optimizedSrc}
           alt={title}
           className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
           loading="lazy"
+          decoding="async"
           onError={(e) => {
             const target = e.currentTarget;
             target.onerror = null;
-            target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(title)}&size=300&background=1a1a2e&color=fff&bold=true`;
+            target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(title)}&size=128&background=1a1a2e&color=fff&bold=true`;
           }}
         />
 
         {/* Dark overlay on hover */}
         <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
 
-        {/* Context menu (top right) */}
-        {song && (
-          <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+        {/* Optional action button (e.g. Not interested) + Context menu (top right) */}
+        <div className="absolute top-2 right-2 flex items-center gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity z-10">
+          {actionSlot}
+          {song && (
             <SongContextMenu
               song={song}
-              className="[&>button]:bg-black/50 [&>button]:backdrop-blur-sm [&>button]:rounded-full [&>button]:shadow-lg"
+              className="[&>button]:bg-black/60 [&>button]:backdrop-blur-sm [&>button]:rounded-full [&>button]:shadow-lg"
             />
-          </div>
-        )}
+          )}
+        </div>
 
         {/* Play button (bottom right) */}
         <motion.div
@@ -100,6 +111,11 @@ export const GlassCard: React.FC<GlassCardProps> = ({
           {title}
         </h3>
         <p className="text-xs text-white/40 truncate">{subtitle}</p>
+        {subtitleSecondary && (
+          <p className="text-[11px] text-white/60 line-clamp-2 mt-1.5 leading-snug">
+            {subtitleSecondary}
+          </p>
+        )}
       </div>
     </motion.div>
   );

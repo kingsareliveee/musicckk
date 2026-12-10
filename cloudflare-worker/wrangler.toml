@@ -1,0 +1,7 @@
+name = "supabase-proxy"
+main = "supabase-proxy.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+SUPABASE_ORIGIN = "https://gsrxhkuqskxxtzdtjigq.supabase.co"
+ALLOWED_ORIGINS = "https://musicckk.netlify.app,http://localhost:5173,http://localhost:4173"

@@ -5,6 +5,7 @@ import { COLORS } from '../constants/design';
 import { GlassCard, PremiumButton, AnimatedInput, GradientBackground } from '../components/GlassUI';
 import { supabase } from '../lib/supabase';
 import toast from 'react-hot-toast';
+import { formatAuthError } from '../utils/authErrors';
 
 export const Signup = () => {
   const navigate = useNavigate();
@@ -15,6 +16,7 @@ export const Signup = () => {
     confirmPassword: '',
   });
   const [loading, setLoading] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const validateForm = () => {
@@ -37,6 +39,8 @@ export const Signup = () => {
 
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
+    setFormError(null);
     if (!validateForm()) return;
 
     setLoading(true);
@@ -51,16 +55,18 @@ export const Signup = () => {
         },
       });
 
-      // Log complete error object during development
       if (error) {
-        console.error('[Signup] Complete error object:', JSON.stringify(error, null, 2));
         console.error('[Signup] Error details:', {
           message: error.message,
           status: error.status,
           name: error.name,
         });
-        toast.error(error.message || 'Failed to create account');
-        setErrors({ email: error.message });
+        const message = formatAuthError(error, 'Failed to create account');
+        toast.error(message);
+        setFormError(message);
+        if (message !== "Can't reach the server, please try again") {
+          setErrors({ email: message });
+        }
       } else if (data.user) {
         toast.success('Account created! Check your email to verify.');
         setTimeout(() => navigate('/login'), 2000);
@@ -69,9 +75,11 @@ export const Signup = () => {
         toast.success('Account created! Check your email to verify.');
         setTimeout(() => navigate('/login'), 2000);
       }
-    } catch (err: any) {
-      console.error('[Signup] Unexpected error:', JSON.stringify(err, null, 2));
-      toast.error(err.message || 'An error occurred');
+    } catch (err: unknown) {
+      console.error('[Signup] Unexpected error:', err);
+      const message = formatAuthError(err, 'Failed to create account');
+      toast.error(message);
+      setFormError(message);
     } finally {
       setLoading(false);
     }
@@ -129,6 +137,14 @@ export const Signup = () => {
           <motion.div variants={itemVariants}>
             <GlassCard variant="lg" className="p-8 border border-white/5" interactive={false}>
               <form onSubmit={handleSignup} className="space-y-4">
+                {formError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl px-4 py-3 text-sm font-medium bg-red-500/10 border border-red-500/30 text-red-300"
+                  >
+                    {formError}
+                  </div>
+                )}
                 {/* Full Name */}
                 <motion.div variants={itemVariants}>
                   <label

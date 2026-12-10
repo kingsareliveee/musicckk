@@ -17,7 +17,6 @@ import Fuse from "fuse.js";
 import { GlassCard } from "../components/GlassCard";
 import { usePlayerStore, type Song } from "../store/usePlayerStore";
 import { searchAll } from "../lib/jiosaavn";
-import { getRelatedSongs } from "../utils/smartRecommendations";
 
 interface RecentSearchItem {
   id: string;
@@ -316,7 +315,8 @@ export const Search: React.FC = () => {
         if (artistKey !== lastRelatedArtistRef.current) {
           lastRelatedArtistRef.current = artistKey;
           setRelatedLoading(true);
-          getRelatedSongs(topSong, 12)
+          import("../utils/smartRecommendations")
+            .then(({ getRelatedSongs }) => getRelatedSongs(topSong, 12))
             .then((related) => {
               // Exclude songs already in main results
               const resultIds = new Set(rankedSongs.map((s) => s.videoId));

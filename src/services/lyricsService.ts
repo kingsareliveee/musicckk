@@ -27,6 +27,32 @@ export interface LyricsResult {
   errorMessage?: string;
 }
 
+// Memory cache for lyrics
+const memoryLyricsCache = new Map<string, LyricsResult>();
+const inFlightLyricsRequests = new Map<string, Promise<LyricsResult>>();
+
+function getLyricsCacheKey(song: { videoId?: string; title: string; artist: string }): string {
+  if (song.videoId && song.videoId.trim()) {
+    return `musick_lrc_${song.videoId.trim()}`;
+  }
+  return `musick_lrc_${normalizeString(song.title)}_${normalizeString(song.artist)}`;
+}
+
+/**
+ * Extract primary artist and full artist name for robust matching.
+ */
+function extractArtists(artistStr: string): { full: string; primary: string } {
+  const full = artistStr
+    .replace(/\s*-Topic/gi, "")
+    .replace(/\s*\(official.*?\)\s*/gi, "")
+    .replace(/\s*\[official.*?\]\s*/gi, "")
+    .trim();
+
+  const parts = full.split(/,\s*|\s+&\s+|\s+feat\.?\s+|\s+ft\.?\s+|\s+featuring\s+|\s*\/\s*|\s*;\s*/i);
+  const primary = (parts[0] || full).trim();
+  return { full, primary };
+}
+
 /**
  * Clean title for search.
  */
@@ -37,6 +63,8 @@ function normalizeString(str: string): string {
     .replace(/\s*\[official.*?\]\s*/gi, " ")
     .replace(/\s*\([^)]*lyric[^)]*\)\s*/gi, " ")
     .replace(/\s*\[[^\]]*lyric[^\]]*\]\s*/gi, " ")
+    .replace(/\s*\(feat.*?\)\s*/gi, " ")
+    .replace(/\s*\[feat.*?\]\s*/gi, " ")
     .replace(/\s*\|.*/, "")
     .replace(/[^\w\s]/gi, "")
     .replace(/\s+/g, " ")
@@ -76,6 +104,9 @@ export function parseDurationSeconds(dur: string | number | undefined): number |
   if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
     return parts[0] * 60 + parts[1];
   }
+  if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
+    return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  }
   if (parts.length === 1 && !isNaN(parts[0])) {
     return parts[0];
   }
@@ -104,33 +135,106 @@ function processLineTranslation(rawText: string): { text: string; translation?: 
 }
 
 /**
- * Parse raw LRC string into structured SyncedLyricLine objects.
+ * Parse raw LRC string into structured SyncedLyricLine objects with accurate millisecond precision.
+ * Supports:
+ * - [mm:ss.xx] (centiseconds)
+ * - [mm:ss.xxx] (milliseconds)
+ * - [mm:ss:xx] (colon separated fractions)
+ * - [m:ss.xx] (single-digit minutes)
+ * - [hh:mm:ss.xx] (hours)
+ * - [offset:+/-ms] (global timing offset)
+ * - Multiple timestamps on a single line
+ * - Stripping metadata tags ([ar:], [ti:], [al:], etc.)
  */
 export function parseLrc(lrc: string): SyncedLyricLine[] {
-  const lines = lrc.split("\n");
+  if (!lrc || typeof lrc !== "string") return [];
+
+  const lines = lrc.split(/\r?\n/);
   const result: SyncedLyricLine[] = [];
-  const timeRegex = /\[(\d{2}):(\d{2}(?:\.\d{2,3})?)\]/;
 
-  for (const line of lines) {
-    const match = timeRegex.exec(line);
-    if (match) {
-      const minutes = parseInt(match[1], 10);
-      const seconds = parseFloat(match[2]);
-      const time = minutes * 60 + seconds;
-      const rawText = line.replace(timeRegex, "").replace(/\[.*?\]/g, "").trim();
-
-      if (rawText) {
-        const { text, translation } = processLineTranslation(rawText);
-        result.push({ time, text, translation });
-      }
+  // Check for global offset tag: [offset:+/-milliseconds]
+  let offsetSeconds = 0;
+  const offsetMatch = lrc.match(/\[offset:\s*([+-]?\d+)\s*\]/i);
+  if (offsetMatch) {
+    const offsetMs = parseInt(offsetMatch[1], 10);
+    if (!isNaN(offsetMs)) {
+      offsetSeconds = offsetMs / 1000;
     }
   }
 
-  return result.sort((a, b) => a.time - b.time);
+  // Regex to match timestamp tag: [mm:ss.xx], [mm:ss.xxx], [mm:ss:xx], [m:ss.xx], [hh:mm:ss.xx]
+  const timestampRegex = /\[(?:(\d{1,2}):)?(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+  const metadataRegex = /^\[(ar|ti|al|by|offset|length|re|ve|au|id):.*\]$/i;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (metadataRegex.test(trimmed)) continue;
+
+    // Find all timestamps on this line
+    const matches = Array.from(trimmed.matchAll(timestampRegex));
+    if (matches.length === 0) continue;
+
+    // Extract text after stripping timestamps and any remaining tags
+    const lineText = trimmed
+      .replace(timestampRegex, "")
+      .replace(/\[\d+:\d+\]/g, "")
+      .trim();
+
+    if (!lineText) continue;
+
+    const { text, translation } = processLineTranslation(lineText);
+
+    for (const match of matches) {
+      const hours = match[1] ? parseInt(match[1], 10) : 0;
+      const minutes = parseInt(match[2], 10);
+      const seconds = parseInt(match[3], 10);
+      const fractionStr = match[4] || "0";
+
+      // Convert fraction accurately to decimal seconds with millisecond precision
+      let fractionSeconds = 0;
+      if (fractionStr.length === 1) {
+        fractionSeconds = parseInt(fractionStr, 10) / 10;
+      } else if (fractionStr.length === 2) {
+        fractionSeconds = parseInt(fractionStr, 10) / 100;
+      } else {
+        fractionSeconds = parseInt(fractionStr.padEnd(3, "0").slice(0, 3), 10) / 1000;
+      }
+
+      const totalSeconds = hours * 3600 + minutes * 60 + seconds + fractionSeconds + offsetSeconds;
+      const roundedTime = Math.max(0, Math.round(totalSeconds * 1000) / 1000);
+
+      result.push({
+        time: roundedTime,
+        text,
+        ...(translation ? { translation } : {}),
+      });
+    }
+  }
+
+  // Sort chronologically by timestamp
+  result.sort((a, b) => a.time - b.time);
+
+  return result;
 }
 
 /**
- * High-confidence Lyrics Search & Match Engine.
+ * Fetch candidate from LRCLIB quietly without console spam on 404s.
+ */
+async function fetchLrcCandidate(url: string): Promise<any | null> {
+  try {
+    const res = await fetch(url);
+    if (res.ok) {
+      return await res.json();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * High-confidence Lyrics Search & Match Engine with Caching and Multi-Artist Support.
  */
 export async function fetchValidatedLyrics(song: {
   videoId: string;
@@ -138,41 +242,85 @@ export async function fetchValidatedLyrics(song: {
   artist: string;
   duration?: string | number;
 }): Promise<LyricsResult> {
-  const cleanTitle = song.title
-    .replace(/\s*\(official.*?\)\s*/gi, "")
-    .replace(/\s*\[official.*?\]\s*/gi, "")
-    .replace(/\s*\|.*/, "")
-    .trim();
-  const cleanArtist = song.artist.replace(/\s*-Topic/gi, "").trim();
+  const cacheKey = getLyricsCacheKey(song);
 
-  const expectedDurationSec = parseDurationSeconds(song.duration);
+  // 1. Check in-memory cache
+  if (memoryLyricsCache.has(cacheKey)) {
+    return memoryLyricsCache.get(cacheKey)!;
+  }
 
+  // 2. Check persistent storage cache
   try {
-    let candidate: any = null;
+    const cachedItem = localStorage.getItem(cacheKey);
+    if (cachedItem) {
+      const parsed: LyricsResult = JSON.parse(cachedItem);
+      if (parsed && parsed.status) {
+        memoryLyricsCache.set(cacheKey, parsed);
+        return parsed;
+      }
+    }
+  } catch {}
 
-    // Step 1: Direct exact match query
-    const directUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(cleanArtist)}`;
-    const directRes = await fetch(directUrl);
+  // 3. Deduplicate in-flight requests for the same song
+  if (inFlightLyricsRequests.has(cacheKey)) {
+    return inFlightLyricsRequests.get(cacheKey)!;
+  }
 
-    if (directRes.ok) {
-      candidate = await directRes.json();
-    } else {
+  const requestPromise = (async (): Promise<LyricsResult> => {
+    const cleanTitle = song.title
+      .replace(/\s*\(official.*?\)\s*/gi, "")
+      .replace(/\s*\[official.*?\]\s*/gi, "")
+      .replace(/\s*\(feat.*?\)\s*/gi, "")
+      .replace(/\s*\[feat.*?\]\s*/gi, "")
+      .replace(/\s*\|.*/, "")
+      .trim();
+
+    const { full: cleanArtist, primary: primaryArtist } = extractArtists(song.artist);
+    const expectedDurationSec = parseDurationSeconds(song.duration);
+
+    try {
+      let candidate: any = null;
+
+      // Step 1: Direct exact match query with full artist name
+      const directUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(cleanArtist)}`;
+      candidate = await fetchLrcCandidate(directUrl);
+
+      // Step 1b: If not found and multi-artist exists, try primary artist
+      if (!candidate && primaryArtist && primaryArtist !== cleanArtist) {
+        const primaryUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(primaryArtist)}`;
+        candidate = await fetchLrcCandidate(primaryUrl);
+      }
+
       // Step 2: Search with title + artist
-      const searchUrl = `https://lrclib.net/api/search?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(cleanArtist)}`;
-      const searchRes = await fetch(searchUrl);
+      if (!candidate) {
+        const searchUrl = `https://lrclib.net/api/search?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(cleanArtist)}`;
+        let searchResults = await fetchLrcCandidate(searchUrl);
 
-      if (searchRes.ok) {
-        const results = await searchRes.json();
-        if (Array.isArray(results) && results.length > 0) {
-          const scored = results.map((item: any) => {
+        // Step 2b: Search with primary artist if no results
+        if ((!searchResults || !searchResults.length) && primaryArtist !== cleanArtist) {
+          const primarySearchUrl = `https://lrclib.net/api/search?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(primaryArtist)}`;
+          searchResults = await fetchLrcCandidate(primarySearchUrl);
+        }
+
+        // Step 2c: General query search fallback
+        if (!searchResults || !searchResults.length) {
+          const generalSearchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(cleanTitle + " " + primaryArtist)}`;
+          searchResults = await fetchLrcCandidate(generalSearchUrl);
+        }
+
+        if (Array.isArray(searchResults) && searchResults.length > 0) {
+          const scored = searchResults.map((item: any) => {
             const titleSim = calculateSimilarity(cleanTitle, item.trackName || "");
-            const artistSim = calculateSimilarity(cleanArtist, item.artistName || "");
+            const artistSimFull = calculateSimilarity(cleanArtist, item.artistName || "");
+            const artistSimPrimary = calculateSimilarity(primaryArtist, item.artistName || "");
+            const artistSim = Math.max(artistSimFull, artistSimPrimary);
+
             let score = titleSim * 0.5 + artistSim * 0.5;
 
             if (expectedDurationSec && item.duration) {
               const diff = Math.abs(expectedDurationSec - item.duration);
               if (diff <= 5) score += 0.3;
-              else if (diff > 15) score -= 0.4;
+              else if (diff > 20) score -= 0.4;
             }
 
             if (item.syncedLyrics) score += 0.1;
@@ -188,32 +336,48 @@ export async function fetchValidatedLyrics(song: {
           }
         }
       }
-    }
 
-    if (!candidate) {
-      return { status: "unavailable", isSynced: false, syncedLyrics: [], plainLyrics: "", errorMessage: "Lyrics unavailable" };
-    }
+      let finalResult: LyricsResult;
 
-    if (candidate.instrumental) {
-      return { status: "instrumental", isSynced: false, syncedLyrics: [], plainLyrics: "" };
-    }
-
-    if (candidate.syncedLyrics) {
-      const parsed = parseLrc(candidate.syncedLyrics);
-      if (parsed.length > 0) {
-        return { status: "success", isSynced: true, syncedLyrics: parsed, plainLyrics: "" };
+      if (!candidate) {
+        finalResult = { status: "unavailable", isSynced: false, syncedLyrics: [], plainLyrics: "", errorMessage: "Lyrics unavailable" };
+      } else if (candidate.instrumental) {
+        finalResult = { status: "instrumental", isSynced: false, syncedLyrics: [], plainLyrics: "" };
+      } else if (candidate.syncedLyrics) {
+        const parsed = parseLrc(candidate.syncedLyrics);
+        if (parsed.length > 0) {
+          finalResult = { status: "success", isSynced: true, syncedLyrics: parsed, plainLyrics: "" };
+        } else if (candidate.plainLyrics && candidate.plainLyrics.trim().length > 0) {
+          // If synced parsing yielded no timestamps, fall back to plain lyrics
+          finalResult = { status: "success", isSynced: false, syncedLyrics: [], plainLyrics: candidate.plainLyrics.trim() };
+        } else {
+          finalResult = { status: "unavailable", isSynced: false, syncedLyrics: [], plainLyrics: "", errorMessage: "Lyrics unavailable" };
+        }
+      } else if (candidate.plainLyrics && candidate.plainLyrics.trim().length > 0) {
+        finalResult = { status: "success", isSynced: false, syncedLyrics: [], plainLyrics: candidate.plainLyrics.trim() };
+      } else {
+        finalResult = { status: "unavailable", isSynced: false, syncedLyrics: [], plainLyrics: "", errorMessage: "Lyrics unavailable" };
       }
-    }
 
-    if (candidate.plainLyrics && candidate.plainLyrics.trim().length > 0) {
-      return { status: "success", isSynced: false, syncedLyrics: [], plainLyrics: candidate.plainLyrics.trim() };
-    }
+      // Cache successful or definitive results
+      memoryLyricsCache.set(cacheKey, finalResult);
+      if (finalResult.status === "success" || finalResult.status === "instrumental") {
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify(finalResult));
+        } catch {}
+      }
 
-    return { status: "unavailable", isSynced: false, syncedLyrics: [], plainLyrics: "", errorMessage: "Lyrics unavailable" };
-  } catch (err) {
-    console.error("[lyricsService] Fetch error:", err);
-    return { status: "unavailable", isSynced: false, syncedLyrics: [], plainLyrics: "", errorMessage: "Lyrics unavailable" };
-  }
+      return finalResult;
+    } catch {
+      const fallbackResult: LyricsResult = { status: "unavailable", isSynced: false, syncedLyrics: [], plainLyrics: "", errorMessage: "Lyrics unavailable" };
+      return fallbackResult;
+    } finally {
+      inFlightLyricsRequests.delete(cacheKey);
+    }
+  })();
+
+  inFlightLyricsRequests.set(cacheKey, requestPromise);
+  return requestPromise;
 }
 
 function simpleHash(str: string): string {

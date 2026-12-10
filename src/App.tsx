@@ -1,54 +1,62 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState, lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "react-hot-toast";
-import { AnimatePresence } from "framer-motion";
 import { MainLayout } from "./layouts/MainLayout";
-import { Home } from "./pages/Home";
-import { Search } from "./pages/Search";
-import { Library } from "./pages/Library";
-import { SongDetail } from "./pages/SongDetail";
-import { LikedSongs } from "./pages/LikedSongs";
-import { Settings } from "./pages/Settings";
-import { PlaylistDetail } from "./pages/PlaylistDetail";
-import { Login, GUEST_MODE_KEY } from "./pages/Login";
-import { Signup } from "./pages/Signup";
-import { ForgotPassword } from "./pages/ForgotPassword";
 import { useAuth } from "./hooks/useAuth";
 import { AudioProvider } from "./components/AudioProvider";
-import { SplashScreen } from "./components/SplashScreen";
 import { ThemeProvider } from "./contexts/ThemeContext";
-import { OnboardingTastePicker } from "./pages/OnboardingTastePicker";
 import { supabase } from "./lib/supabase";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { SkeletonLoader } from "./components/SkeletonLoader";
+import { GUEST_MODE_KEY } from "./utils/authErrors";
 
-const SPLASH_KEY = "musick-splash-shown";
+// Route-level code splitting
+const Home = lazy(() => import("./pages/Home").then((m) => ({ default: m.Home })));
+const Search = lazy(() => import("./pages/Search").then((m) => ({ default: m.Search })));
+const Library = lazy(() => import("./pages/Library").then((m) => ({ default: m.Library })));
+const LikedSongs = lazy(() => import("./pages/LikedSongs").then((m) => ({ default: m.LikedSongs })));
+const PlaylistDetail = lazy(() => import("./pages/PlaylistDetail").then((m) => ({ default: m.PlaylistDetail })));
+const SongDetail = lazy(() => import("./pages/SongDetail").then((m) => ({ default: m.SongDetail })));
+const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
+const Login = lazy(() => import("./pages/Login").then((m) => ({ default: m.Login })));
+const Signup = lazy(() => import("./pages/Signup").then((m) => ({ default: m.Signup })));
+const ForgotPassword = lazy(() => import("./pages/ForgotPassword").then((m) => ({ default: m.ForgotPassword })));
+const OnboardingTastePicker = lazy(() =>
+  import("./pages/OnboardingTastePicker").then((m) => ({ default: m.OnboardingTastePicker }))
+);
 
-const LoadingVisualizer = React.memo(() => (
-  <div className="flex items-end gap-[3px]" style={{ height: 32 }}>
-    {Array.from({ length: 16 }).map((_, i) => (
-      <div
-        key={i}
-        className="waveform-bar"
-        style={{
-          width: 3,
-          height: `${40 + Math.abs(Math.sin(i * 0.5)) * 50}%`,
-          animationDelay: `${i * 0.07}s`,
-        }}
-      />
-    ))}
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 5 * 60 * 1000, // 5 minutes
+      gcTime: 30 * 60 * 1000, // 30 minutes
+      retry: 1,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
+
+const PageSkeleton = () => (
+  <div className="flex flex-col gap-8 py-4">
+    <div className="h-44 rounded-3xl skeleton" />
+    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
+      <SkeletonLoader variant="card" count={5} />
+    </div>
   </div>
-));
-LoadingVisualizer.displayName = "LoadingVisualizer";
+);
+
+const AuthSkeleton = () => (
+  <div className="min-h-screen w-screen flex items-center justify-center bg-[#000000] px-4">
+    <div className="w-full max-w-md flex flex-col gap-4">
+      <div className="h-12 w-40 mx-auto rounded-xl skeleton" />
+      <div className="h-80 rounded-2xl skeleton" />
+    </div>
+  </div>
+);
 
 function AppInner() {
-  const { user, loading } = useAuth();
-  const [showSplash, setShowSplash] = useState<boolean>(() => {
-    try {
-      return !sessionStorage.getItem(SPLASH_KEY);
-    } catch {
-      return true;
-    }
-  });
+  const { user } = useAuth();
   const [isGuest, setIsGuest] = useState<boolean>(() => {
     try {
       return !!sessionStorage.getItem(GUEST_MODE_KEY) || !!localStorage.getItem(GUEST_MODE_KEY);
@@ -58,12 +66,6 @@ function AppInner() {
   });
 
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
-  const [checkingOnboarding, setCheckingOnboarding] = useState(true);
-
-  const handleSplashComplete = () => {
-    try { sessionStorage.setItem(SPLASH_KEY, "1"); } catch {}
-    setShowSplash(false);
-  };
 
   // Sync guest state whenever sessionStorage/localStorage or custom event changes
   useEffect(() => {
@@ -74,11 +76,11 @@ function AppInner() {
         setIsGuest(false);
       }
     };
-    window.addEventListener('storage', syncGuest);
-    window.addEventListener('guest-mode-changed', syncGuest);
+    window.addEventListener("storage", syncGuest);
+    window.addEventListener("guest-mode-changed", syncGuest);
     return () => {
-      window.removeEventListener('storage', syncGuest);
-      window.removeEventListener('guest-mode-changed', syncGuest);
+      window.removeEventListener("storage", syncGuest);
+      window.removeEventListener("guest-mode-changed", syncGuest);
     };
   }, []);
 
@@ -93,27 +95,22 @@ function AppInner() {
     }
   }, [user]);
 
-  // Check if logged in user has completed onboarding
+  // Check onboarding status in background without blocking first render
   useEffect(() => {
-    if (loading) return;
     if (!user) {
       setNeedsOnboarding(false);
-      setCheckingOnboarding(false);
       return;
     }
 
+    let cancelled = false;
     const checkPreferences = async () => {
-      setCheckingOnboarding(true);
       try {
-        // 1. Fast check: auth user metadata or local storage flag
         const isLocallyCompleted = localStorage.getItem(`musick-onboarding-completed-${user.id}`);
-        if (isLocallyCompleted === 'true' || user.user_metadata?.onboarding_completed) {
-          setNeedsOnboarding(false);
-          setCheckingOnboarding(false);
+        if (isLocallyCompleted === "true" || user.user_metadata?.onboarding_completed) {
+          if (!cancelled) setNeedsOnboarding(false);
           return;
         }
 
-        // 2. Database check: profiles table onboarding_completed flag
         const { data: profile } = await supabase
           .from("profiles")
           .select("onboarding_completed")
@@ -122,14 +119,12 @@ function AppInner() {
 
         if (profile?.onboarding_completed) {
           try {
-            localStorage.setItem(`musick-onboarding-completed-${user.id}`, 'true');
+            localStorage.setItem(`musick-onboarding-completed-${user.id}`, "true");
           } catch {}
-          setNeedsOnboarding(false);
-          setCheckingOnboarding(false);
+          if (!cancelled) setNeedsOnboarding(false);
           return;
         }
 
-        // 3. Fallback: check artist_preferences table
         const { data } = await supabase
           .from("artist_preferences")
           .select("id")
@@ -138,29 +133,28 @@ function AppInner() {
 
         if (data && data.length > 0) {
           try {
-            localStorage.setItem(`musick-onboarding-completed-${user.id}`, 'true');
+            localStorage.setItem(`musick-onboarding-completed-${user.id}`, "true");
           } catch {}
-          setNeedsOnboarding(false);
-        } else {
+          if (!cancelled) setNeedsOnboarding(false);
+        } else if (!cancelled) {
           setNeedsOnboarding(true);
         }
       } catch (err) {
         console.error("Failed to check onboarding state:", err);
-        setNeedsOnboarding(false);
-      } finally {
-        setCheckingOnboarding(false);
+        if (!cancelled) setNeedsOnboarding(false);
       }
     };
 
     checkPreferences();
-  }, [user, loading]);
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   const canAccess = !!user || isGuest;
-  const showLoading = !showSplash && (loading || (user && checkingOnboarding));
 
   return (
     <>
-      {/* Toaster */}
       <Toaster
         position="bottom-right"
         toastOptions={{
@@ -176,51 +170,112 @@ function AppInner() {
         }}
       />
 
-      {/* Splash screen (once per session) */}
-      <AnimatePresence mode="wait">
-        {showSplash && (
-          <SplashScreen key="splash" onComplete={handleSplashComplete} />
+      {needsOnboarding && user && (
+        <Suspense fallback={<AuthSkeleton />}>
+          <OnboardingTastePicker onComplete={() => setNeedsOnboarding(false)} />
+        </Suspense>
+      )}
+
+      <Routes>
+        {/* Auth routes */}
+        <Route
+          path="/login"
+          element={
+            <Suspense fallback={<AuthSkeleton />}>
+              <Login />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/signup"
+          element={
+            <Suspense fallback={<AuthSkeleton />}>
+              <Signup />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/forgot-password"
+          element={
+            <Suspense fallback={<AuthSkeleton />}>
+              <ForgotPassword />
+            </Suspense>
+          }
+        />
+
+        {/* Main app — accessible immediately by authed users OR guests */}
+        {canAccess ? (
+          <Route
+            path="/"
+            element={
+              <AudioProvider>
+                <MainLayout />
+              </AudioProvider>
+            }
+          >
+            <Route
+              index
+              element={
+                <Suspense fallback={<PageSkeleton />}>
+                  <Home />
+                </Suspense>
+              }
+            />
+            <Route
+              path="search"
+              element={
+                <Suspense fallback={<PageSkeleton />}>
+                  <Search />
+                </Suspense>
+              }
+            />
+            <Route
+              path="library"
+              element={
+                <Suspense fallback={<PageSkeleton />}>
+                  <Library />
+                </Suspense>
+              }
+            />
+            <Route
+              path="library/liked"
+              element={
+                <Suspense fallback={<PageSkeleton />}>
+                  <LikedSongs />
+                </Suspense>
+              }
+            />
+            <Route
+              path="playlist/:id"
+              element={
+                <Suspense fallback={<PageSkeleton />}>
+                  <PlaylistDetail />
+                </Suspense>
+              }
+            />
+            <Route
+              path="song/:videoId"
+              element={
+                <Suspense fallback={<PageSkeleton />}>
+                  <SongDetail />
+                </Suspense>
+              }
+            />
+            <Route
+              path="settings"
+              element={
+                <Suspense fallback={<PageSkeleton />}>
+                  <Settings />
+                </Suspense>
+              }
+            />
+            <Route path="home" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Route>
+        ) : (
+          <Route path="*" element={<Navigate to="/login" replace />} />
         )}
-      </AnimatePresence>
-
-      {/* Loading state */}
-      {showLoading && (
-        <div className="h-screen w-screen flex items-center justify-center" style={{ background: "#000000" }}>
-          <LoadingVisualizer />
-        </div>
-      )}
-
-      {/* Onboarding Taste Picker overlay — only for logged-in users, not guests */}
-      {!showSplash && !loading && !checkingOnboarding && needsOnboarding && user && (
-        <OnboardingTastePicker onComplete={() => setNeedsOnboarding(false)} />
-      )}
-
-      {/* Router */}
-      {!showSplash && !loading && (
-        <Routes>
-          {/* Auth routes */}
-          <Route path="/login" element={<Login />} />
-          <Route path="/signup" element={<Signup />} />
-          <Route path="/forgot-password" element={<ForgotPassword />} />
-
-          {/* Main app — accessible by authed users OR guests */}
-          {canAccess ? (
-            <Route path="/" element={<AudioProvider><MainLayout /></AudioProvider>}>
-              <Route index element={<Home />} />
-              <Route path="search" element={<Search />} />
-              <Route path="library" element={<Library />} />
-              <Route path="library/liked" element={<LikedSongs />} />
-              <Route path="playlist/:id" element={<PlaylistDetail />} />
-              <Route path="song/:videoId" element={<SongDetail />} />
-              <Route path="settings" element={<Settings />} />
-              <Route path="home" element={<Navigate to="/" replace />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Route>
-          ) : (
-            <Route path="*" element={<Navigate to="/login" replace />} />
-          )}
-        </Routes>
-      )}
+      </Routes>
     </>
   );
 }
@@ -228,11 +283,13 @@ function AppInner() {
 function App() {
   return (
     <ErrorBoundary>
-      <ThemeProvider>
-        <BrowserRouter>
-          <AppInner />
-        </BrowserRouter>
-      </ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <BrowserRouter>
+            <AppInner />
+          </BrowserRouter>
+        </ThemeProvider>
+      </QueryClientProvider>
     </ErrorBoundary>
   );
 }

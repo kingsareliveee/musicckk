@@ -1,20 +1,25 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { MoreHorizontal, Plus, Heart, ListPlus } from 'lucide-react';
+import { MoreHorizontal, Plus, Heart, ListPlus, ThumbsDown } from 'lucide-react';
 import { usePlaylists } from '../hooks/usePlaylists';
 import { useLikedSongs } from '../hooks/useLikedSongs';
+import { useAuth } from '../hooks/useAuth';
+import { markSongNotInterested } from '../lib/dislikedSongs';
 import type { Song } from '../store/usePlayerStore';
 import { cn } from '../utils/cn';
+import toast from 'react-hot-toast';
 
 interface SongContextMenuProps {
   song: Song;
   className?: string;
+  onNotInterested?: (song: Song) => void;
 }
 
-export const SongContextMenu: React.FC<SongContextMenuProps> = ({ song, className }) => {
+export const SongContextMenu: React.FC<SongContextMenuProps> = ({ song, className, onNotInterested }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [showPlaylists, setShowPlaylists] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   
+  const { user } = useAuth();
   const { playlists, addSongToPlaylist } = usePlaylists();
   const { isLiked, toggleLike } = useLikedSongs();
 
@@ -38,6 +43,14 @@ export const SongContextMenu: React.FC<SongContextMenuProps> = ({ song, classNam
     addSongToPlaylist(playlistId, song);
     setIsOpen(false);
     setShowPlaylists(false);
+  };
+
+  const handleNotInterested = async () => {
+    setIsOpen(false);
+    setShowPlaylists(false);
+    await markSongNotInterested(song, user?.id);
+    onNotInterested?.(song);
+    toast.success("Got it — we'll exclude this from future suggestions");
   };
 
   return (
@@ -102,6 +115,17 @@ export const SongContextMenu: React.FC<SongContextMenuProps> = ({ song, classNam
               </div>
             )}
           </div>
+
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              handleNotInterested();
+            }}
+            className="w-full text-left px-4 py-3 flex items-center gap-3 text-sm font-medium text-white/80 hover:text-white hover:bg-white/10 transition-colors border-t border-white/5"
+          >
+            <ThumbsDown className="w-4 h-4" />
+            Not interested
+          </button>
         </div>
       )}
     </div>

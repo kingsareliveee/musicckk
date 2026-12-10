@@ -9,6 +9,7 @@ import {
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useLikedSongs } from "../hooks/useLikedSongs";
 import { InteractiveSeekBar } from "./InteractiveSeekBar";
+import { getOptimizedImageUrl } from "../utils/imageOptimizer";
 
 interface NowPlayingPanelProps {
   isOpen: boolean;
@@ -101,9 +102,10 @@ export const NowPlayingPanel: React.FC<NowPlayingPanelProps> = ({ isOpen, onClos
                   transition={{ type: "spring", stiffness: 200, damping: 25 }}
                 >
                   <img
-                    src={currentSong.thumbnail}
+                    src={getOptimizedImageUrl(currentSong.thumbnail, "lg")}
                     alt={currentSong.title}
                     className="w-full h-full object-cover"
+                    decoding="async"
                   />
                 </motion.div>
               </div>

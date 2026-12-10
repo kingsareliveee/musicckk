@@ -5,6 +5,7 @@ import { COLORS } from '../constants/design';
 import { GlassCard, PremiumButton, AnimatedInput, GradientBackground } from '../components/GlassUI';
 import { supabase } from '../lib/supabase';
 import toast from 'react-hot-toast';
+import { formatAuthError, GUEST_MODE_KEY } from '../utils/authErrors';
 
 // Google Font: Righteous
 const fontLink = document.getElementById('login-font-link') || (() => {
@@ -17,7 +18,7 @@ const fontLink = document.getElementById('login-font-link') || (() => {
 })();
 void fontLink;
 
-export const GUEST_MODE_KEY = 'musick-guest-mode';
+export { GUEST_MODE_KEY };
 
 export const Login = () => {
   const navigate = useNavigate();
@@ -38,6 +39,7 @@ export const Login = () => {
     }
   };
   const [loading, setLoading] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
 
   const validateForm = () => {
@@ -53,6 +55,8 @@ export const Login = () => {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
+    setFormError(null);
     if (!validateForm()) return;
 
     setLoading(true);
@@ -63,14 +67,20 @@ export const Login = () => {
       });
 
       if (error) {
-        toast.error(error.message || 'Failed to login');
-        setErrors({ email: error.message });
+        const message = formatAuthError(error, 'Failed to login');
+        toast.error(message);
+        setFormError(message);
+        if (message !== "Can't reach the server, please try again") {
+          setErrors({ email: message });
+        }
       } else if (data.user) {
         toast.success('Welcome back!');
         navigate('/');
       }
-    } catch (err: any) {
-      toast.error(err.message || 'An error occurred');
+    } catch (err: unknown) {
+      const message = formatAuthError(err, 'Failed to login');
+      toast.error(message);
+      setFormError(message);
     } finally {
       setLoading(false);
     }
@@ -140,6 +150,14 @@ export const Login = () => {
           <motion.div variants={itemVariants}>
             <GlassCard variant="lg" className="p-8 border border-white/5" interactive={false}>
               <form onSubmit={handleLogin} className="space-y-4">
+                {formError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl px-4 py-3 text-sm font-medium bg-red-500/10 border border-red-500/30 text-red-300"
+                  >
+                    {formError}
+                  </div>
+                )}
                 {/* Email */}
                 <motion.div variants={itemVariants}>
                   <label

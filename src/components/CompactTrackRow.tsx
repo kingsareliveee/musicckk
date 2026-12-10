@@ -26,14 +26,12 @@ export const CompactTrackRow: React.FC<CompactTrackRowProps> = ({
       whileHover={{ x: 4 }}
       transition={{ type: "spring", stiffness: 400, damping: 30 }}
       onClick={onClick}
-      className="flex items-center gap-3 md:gap-4 p-2.5 rounded-xl cursor-pointer group transition-colors relative"
-      style={{ transition: "background 0.15s" }}
-      onMouseEnter={(e) =>
-        (e.currentTarget.style.background = "rgba(255,255,255,0.05)")
-      }
-      onMouseLeave={(e) =>
-        (e.currentTarget.style.background = "transparent")
-      }
+      className={cn(
+        "flex items-center gap-3 md:gap-4 p-2.5 rounded-xl cursor-pointer group transition-all relative border",
+        isActive
+          ? "bg-[rgba(var(--accent-rgb),0.09)] border-[rgba(var(--accent-rgb),0.28)]"
+          : "bg-transparent border-transparent hover:bg-white/[0.05] hover:border-white/[0.06]"
+      )}
     >
       {/* Index / Equalizer */}
       <div
@@ -47,12 +45,12 @@ export const CompactTrackRow: React.FC<CompactTrackRowProps> = ({
             <div className={cn("eq-bar-3 w-[3px] bg-current rounded-sm", isPlaying ? "" : "eq-bar-paused")} style={{ height: "80%", color: "var(--accent)" }} />
           </div>
         ) : (
-          <span className="text-xs text-white/25 group-hover:hidden">
+          <span className="text-xs text-white/50 group-hover:hidden tabular-nums">
             {index !== undefined ? index + 1 : ""}
           </span>
         )}
         {!isActive && (
-          <Play className="w-3.5 h-3.5 fill-current text-white/60 hidden group-hover:block" />
+          <Play className="w-3.5 h-3.5 fill-current text-white/80 hidden group-hover:block" />
         )}
       </div>
 
@@ -87,11 +85,11 @@ export const CompactTrackRow: React.FC<CompactTrackRowProps> = ({
         >
           {song.title}
         </span>
-        <span className="text-xs text-white/35 truncate mt-0.5">{song.artist}</span>
+        <span className="text-xs text-white/60 truncate mt-0.5">{song.artist}</span>
       </div>
 
       {/* Duration */}
-      <span className="text-xs text-white/25 tabular-nums flex-shrink-0 hidden sm:block mr-2">
+      <span className="text-xs text-white/55 tabular-nums flex-shrink-0 hidden sm:block mr-2">
         {song.duration}
       </span>
 

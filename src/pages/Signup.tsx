@@ -135,7 +135,7 @@ export const Signup = () => {
 
           {/* Signup Card */}
           <motion.div variants={itemVariants}>
-            <GlassCard variant="lg" className="p-8 border border-white/5" interactive={false}>
+            <GlassCard variant="lg" className="p-8 border border-white/10 glass-card-surface" interactive={false}>
               <form onSubmit={handleSignup} className="space-y-4">
                 {formError && (
                   <div
@@ -148,72 +148,88 @@ export const Signup = () => {
                 {/* Full Name */}
                 <motion.div variants={itemVariants}>
                   <label
+                    htmlFor="signup-fullname"
                     className="block text-sm font-medium mb-2"
                     style={{ color: COLORS.textSecondary }}
                   >
                     Full Name
                   </label>
                   <AnimatedInput
+                    id="signup-fullname"
                     type="text"
                     placeholder="John Doe"
                     name="fullName"
+                    autoComplete="name"
                     value={formData.fullName}
                     onChange={handleChange}
                     error={errors.fullName}
+                    disabled={loading}
                   />
                 </motion.div>
 
                 {/* Email */}
                 <motion.div variants={itemVariants}>
                   <label
+                    htmlFor="signup-email"
                     className="block text-sm font-medium mb-2"
                     style={{ color: COLORS.textSecondary }}
                   >
                     Email
                   </label>
                   <AnimatedInput
+                    id="signup-email"
                     type="email"
                     placeholder="you@example.com"
                     name="email"
+                    autoComplete="email"
                     value={formData.email}
                     onChange={handleChange}
                     error={errors.email}
+                    disabled={loading}
                   />
                 </motion.div>
 
                 {/* Password */}
                 <motion.div variants={itemVariants}>
                   <label
+                    htmlFor="signup-password"
                     className="block text-sm font-medium mb-2"
                     style={{ color: COLORS.textSecondary }}
                   >
                     Password
                   </label>
                   <AnimatedInput
+                    id="signup-password"
                     type="password"
                     placeholder="••••••••"
                     name="password"
+                    autoComplete="new-password"
                     value={formData.password}
                     onChange={handleChange}
                     error={errors.password}
+                    disabled={loading}
                   />
                 </motion.div>
 
                 {/* Confirm Password */}
                 <motion.div variants={itemVariants}>
                   <label
+                    htmlFor="signup-confirm-password"
                     className="block text-sm font-medium mb-2"
                     style={{ color: COLORS.textSecondary }}
                   >
                     Confirm Password
                   </label>
                   <AnimatedInput
+                    id="signup-confirm-password"
                     type="password"
                     placeholder="••••••••"
                     name="confirmPassword"
+                    autoComplete="new-password"
                     value={formData.confirmPassword}
                     onChange={handleChange}
                     error={errors.confirmPassword}
+                    disabled={loading}
                   />
                 </motion.div>
 

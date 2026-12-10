@@ -10,7 +10,7 @@ import { useLikedSongs } from "../hooks/useLikedSongs";
 import { usePlaylists } from "../hooks/usePlaylists";
 import { usePlayerStore, type Song } from "../store/usePlayerStore";
 import { useAuth } from "../hooks/useAuth";
-import { Play, Sparkles, LogIn, TrendingUp, ThumbsDown, RefreshCw } from "lucide-react";
+import { Play, Pause, Sparkles, LogIn, TrendingUp, ThumbsDown, RefreshCw, Shuffle, Disc3 } from "lucide-react";
 import toast from "react-hot-toast";
 import {
   getPopularSongs,
@@ -66,15 +66,15 @@ const GENRE_FILTERS = [
 
 /* ── Animated waveform visualizer (hero) ─────────────────── */
 const HeroWaveform = React.memo(() => (
-  <div className="flex items-end gap-[3px]" style={{ height: 56 }}>
-    {Array.from({ length: 24 }).map((_, i) => (
+  <div className="flex items-end gap-[2.5px]" style={{ height: 22 }}>
+    {Array.from({ length: 18 }).map((_, i) => (
       <div
         key={i}
         className="waveform-bar rounded-sm"
         style={{
-          width: 3,
+          width: 2.5,
           height: `${30 + Math.abs(Math.sin(i * 0.7)) * 70}%`,
-          opacity: 0.6 + Math.abs(Math.sin(i * 0.5)) * 0.4,
+          opacity: 0.65 + Math.abs(Math.sin(i * 0.5)) * 0.35,
           animationDelay: `${(i % 12) * 0.08}s`,
         }}
       />
@@ -121,7 +121,7 @@ export const Home: React.FC = () => {
   const { recentlyPlayed } = useRecentlyPlayed();
   const { likedSongs } = useLikedSongs();
   const { playlists } = usePlaylists();
-  const { setCurrentSong, setQueue, togglePlay, currentSong } =
+  const { setCurrentSong, setQueue, togglePlay, currentSong, isPlaying } =
     usePlayerStore();
   const likedList = Object.values(likedSongs);
 
@@ -262,106 +262,212 @@ export const Home: React.FC = () => {
   const greeting =
     hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
+  const spotlightSong = currentSong || aiSongs[0] || popularSongs[0] || recentlyPlayed[0] || null;
+  const spotlightArt = spotlightSong
+    ? getOptimizedImageUrl(spotlightSong.thumbnail, "md")
+    : "";
+  const isSpotlightPlaying = !!(spotlightSong && currentSong?.videoId === spotlightSong.videoId && isPlaying);
+
+  const handleSurpriseMe = () => {
+    const pool = [...aiSongs, ...popularSongs];
+    if (pool.length === 0) return;
+    const idx = Math.floor(Math.random() * pool.length);
+    const chosen = pool[idx];
+    const rest = pool.filter((_, i) => i !== idx);
+    handlePlaySong(chosen, rest);
+    toast.success(`Playing "${chosen.title}"`);
+  };
+
   return (
     <div className="flex flex-col gap-10 md:gap-12 pb-8">
-      {/* ── Hero Section ───────────────────────────────── */}
+      {/* ── Spatial Sonic Spotlight Hero ──────────────── */}
       <motion.section
-        initial={{ opacity: 0, y: 24 }}
+        initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-        className="relative rounded-3xl overflow-hidden p-7 md:p-10"
+        transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+        className="relative rounded-3xl overflow-hidden p-6 sm:p-8 md:p-10 noise-overlay"
         style={{
           background:
-            "linear-gradient(135deg, rgba(var(--accent-rgb),0.10) 0%, rgba(255,255,255,0.02) 60%, rgba(0,0,0,0) 100%)",
-          border: "1px solid rgba(255,255,255,0.06)",
+            "linear-gradient(135deg, rgba(255,255,255,0.06) 0%, rgba(255,255,255,0.015) 60%, rgba(0,0,0,0.6) 100%)",
+          border: "1px solid rgba(255,255,255,0.10)",
+          boxShadow:
+            "inset 0 1px 0 rgba(255,255,255,0.10), 0 24px 64px rgba(0,0,0,0.65)",
         }}
       >
+        {/* Dynamic Blurred Artwork Backdrop */}
+        {spotlightArt && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 pointer-events-none overflow-hidden"
+          >
+            <img
+              src={spotlightArt}
+              alt=""
+              className="w-full h-full object-cover opacity-25 blur-3xl scale-125 transition-all duration-1000"
+            />
+            <div className="absolute inset-0 bg-gradient-to-r from-black/95 via-black/80 to-black/55" />
+          </div>
+        )}
+
+        {/* Ambient accent orb */}
         <div
-          className="absolute -top-12 -right-12 w-64 h-64 rounded-full pointer-events-none"
+          aria-hidden="true"
+          className="absolute -top-16 -right-16 w-72 h-72 rounded-full pointer-events-none"
           style={{
             background:
-              "radial-gradient(circle, rgba(var(--accent-rgb),0.15) 0%, transparent 70%)",
-            filter: "blur(40px)",
+              "radial-gradient(circle, rgba(var(--accent-rgb),0.22) 0%, transparent 70%)",
+            filter: "blur(45px)",
           }}
         />
 
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-8">
-          <div className="flex flex-col gap-4 text-left">
-            <div
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold tracking-wide w-fit"
-              style={{
-                background: "rgba(var(--accent-rgb),0.10)",
-                color: "var(--accent)",
-                border: "1px solid rgba(var(--accent-rgb),0.20)",
-              }}
-            >
-              <Sparkles className="w-3 h-3" />
-              AI-Curated For Your Taste
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
+          <div className="flex flex-col gap-4 text-left max-w-xl">
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold tracking-wide w-fit backdrop-blur-md"
+                style={{
+                  background: "rgba(var(--accent-rgb),0.14)",
+                  color: "var(--accent)",
+                  border: "1px solid rgba(var(--accent-rgb),0.28)",
+                }}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full animate-pulse"
+                  style={{ background: "var(--accent)" }}
+                />
+                {currentSong ? "Live Session Active" : "AI-Curated For Your Taste"}
+              </div>
+              {activeMood && (
+                <span className="px-3 py-1.5 rounded-full text-xs font-medium bg-white/10 text-white/85 border border-white/10">
+                  Mood: {activeMood}
+                </span>
+              )}
+              {activeGenre && (
+                <span className="px-3 py-1.5 rounded-full text-xs font-medium bg-white/10 text-white/85 border border-white/10">
+                  Genre: {activeGenre}
+                </span>
+              )}
             </div>
 
             <div>
               <h1
-                className="font-bold text-white leading-tight"
-                style={{
-                  fontSize: "clamp(26px, 4vw, 42px)",
-                  fontFamily: "'Outfit', sans-serif",
-                }}
+                className="font-bold text-white leading-[1.08] tracking-tight font-display"
+                style={{ fontSize: "clamp(28px, 4.2vw, 46px)" }}
               >
                 {greeting},
               </h1>
-              <h1
-                className="font-bold leading-tight"
-                style={{
-                  fontSize: "clamp(26px, 4vw, 42px)",
-                  fontFamily: "'Outfit', sans-serif",
-                  color: "var(--accent)",
-                }}
+              <h2
+                className="font-bold leading-[1.1] tracking-tight font-display text-gradient"
+                style={{ fontSize: "clamp(28px, 4.2vw, 46px)" }}
               >
                 What will you play?
-              </h1>
+              </h2>
             </div>
 
-            <p className="text-sm text-white/40 max-w-xs">
-              Discover verified tracks matched to your mood, history, and favorite artists.
+            <p className="text-sm md:text-base text-white/65 max-w-md leading-relaxed">
+              Verified tracks matched to your listening patterns, mood, and favorite artists—ready in one tap.
             </p>
 
-            <motion.button
-              whileHover={{ scale: 1.03 }}
-              whileTap={{ scale: 0.97 }}
-              onClick={() => {
-                const first =
-                  aiSongs[0] ||
-                  popularSongs[0] ||
-                  recentlyPlayed[0] ||
-                  likedList[0];
-                if (first) {
-                  const queueList =
-                    aiSongs.length > 1
-                      ? aiSongs.slice(1)
-                      : popularSongs.slice(1);
-                  handlePlaySong(first, queueList);
-                }
-              }}
-              className="inline-flex items-center gap-2.5 px-6 py-3 rounded-full text-sm font-bold text-black transition-all w-fit font-inter"
-              style={{
-                background: "var(--accent)",
-                boxShadow: "0 0 24px var(--accent-glow)",
-              }}
-            >
-              <Play className="w-4 h-4 fill-current" />
-              Play Recommendations
-            </motion.button>
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <motion.button
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.97 }}
+                onClick={() => {
+                  const first =
+                    aiSongs[0] ||
+                    popularSongs[0] ||
+                    recentlyPlayed[0] ||
+                    likedList[0];
+                  if (first) {
+                    const queueList =
+                      aiSongs.length > 1
+                        ? aiSongs.slice(1)
+                        : popularSongs.slice(1);
+                    handlePlaySong(first, queueList);
+                  }
+                }}
+                className="inline-flex items-center gap-2.5 px-6 py-3 rounded-full text-sm font-bold text-black transition-all font-inter cursor-pointer"
+                style={{
+                  background: "var(--accent)",
+                  boxShadow: "0 0 28px var(--accent-glow-strong), 0 8px 20px rgba(0,0,0,0.4)",
+                }}
+              >
+                <Play className="w-4 h-4 fill-current" />
+                Play Recommendations
+              </motion.button>
+
+              <motion.button
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.97 }}
+                onClick={handleSurpriseMe}
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-full text-sm font-semibold text-white bg-white/[0.07] hover:bg-white/[0.13] border border-white/15 backdrop-blur-md transition-all cursor-pointer"
+              >
+                <Shuffle className="w-4 h-4" style={{ color: "var(--accent)" }} />
+                Surprise Me
+              </motion.button>
+            </div>
           </div>
 
+          {/* Interactive Spotlight Deck */}
           <div
-            className="flex-shrink-0 p-5 rounded-2xl flex items-center justify-center"
+            onClick={() => {
+              if (spotlightSong) {
+                handlePlaySong(spotlightSong, aiSongs.slice(1));
+              }
+            }}
+            className="flex-shrink-0 p-4 sm:p-5 rounded-2xl flex items-center gap-4 cursor-pointer group transition-all hover:border-white/25 lg:w-[320px]"
             style={{
-              background: "rgba(255,255,255,0.03)",
-              border: "1px solid rgba(255,255,255,0.05)",
-              minWidth: 160,
+              background: "rgba(12,12,14,0.72)",
+              backdropFilter: "blur(24px)",
+              border: "1px solid rgba(255,255,255,0.10)",
+              boxShadow: "inset 0 1px 0 rgba(255,255,255,0.08), 0 16px 40px rgba(0,0,0,0.5)",
             }}
           >
-            <HeroWaveform />
+            <div className="relative w-20 h-20 rounded-xl overflow-hidden flex-shrink-0 bg-white/5 shadow-lg">
+              {spotlightArt ? (
+                <img
+                  src={spotlightArt}
+                  alt={spotlightSong?.title || "Featured Track"}
+                  className={`w-full h-full object-cover transition-transform duration-700 ${
+                    isSpotlightPlaying ? "scale-105" : "group-hover:scale-105"
+                  }`}
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center">
+                  <Disc3 className="w-8 h-8 text-white/40 animate-spin" />
+                </div>
+              )}
+              <div className="absolute inset-0 bg-black/35 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                <div
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-black shadow-lg"
+                  style={{ background: "var(--accent)" }}
+                >
+                  {isSpotlightPlaying ? (
+                    <Pause className="w-4 h-4 fill-current" />
+                  ) : (
+                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col min-w-0 flex-1 gap-1.5">
+              <span
+                className="text-[10px] font-bold uppercase tracking-[0.14em]"
+                style={{ color: "var(--accent)" }}
+              >
+                {currentSong ? "Now Playing" : "Featured Pick"}
+              </span>
+              <span className="text-sm font-bold text-white truncate">
+                {spotlightSong?.title || "Curating your mix..."}
+              </span>
+              <span className="text-xs text-white/65 truncate">
+                {spotlightSong?.artist || "Musick AI Radio"}
+              </span>
+              <div className="pt-1 opacity-85">
+                <HeroWaveform />
+              </div>
+            </div>
           </div>
         </div>
       </motion.section>
@@ -378,7 +484,7 @@ export const Home: React.FC = () => {
           rightSlot={
             <div className="flex items-center gap-3">
               {aiRefreshing && aiSongs.length > 0 && (
-                <span className="text-xs text-white/40 flex items-center gap-1.5">
+                <span className="text-xs text-white/65 flex items-center gap-1.5">
                   <RefreshCw className="w-3 h-3 animate-spin" />
                   Refreshing...
                 </span>
@@ -387,7 +493,7 @@ export const Home: React.FC = () => {
                 type="button"
                 onClick={handleManualAiRefresh}
                 disabled={aiRefreshing}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-white/70 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition-colors disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 transition-colors disabled:opacity-40 cursor-pointer"
                 title="Refresh AI recommendations"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${aiRefreshing ? "animate-spin" : ""}`} />
@@ -406,17 +512,18 @@ export const Home: React.FC = () => {
                 key={genre}
                 type="button"
                 onClick={() => setActiveGenre(isSelected ? null : genre)}
-                className="px-3.5 py-1.5 rounded-full text-xs font-medium transition-all"
+                className="px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer"
                 style={
                   isSelected
                     ? {
                         background: "var(--accent)",
                         color: "#000",
+                        boxShadow: "0 0 18px var(--accent-glow)",
                       }
                     : {
-                        background: "rgba(255,255,255,0.04)",
-                        color: "rgba(255,255,255,0.65)",
-                        border: "1px solid rgba(255,255,255,0.07)",
+                        background: "rgba(255,255,255,0.05)",
+                        color: "rgba(255,255,255,0.78)",
+                        border: "1px solid rgba(255,255,255,0.10)",
                       }
                 }
               >
@@ -492,18 +599,18 @@ export const Home: React.FC = () => {
                 whileHover={{ scale: 1.04 }}
                 whileTap={{ scale: 0.96 }}
                 onClick={() => setActiveMood(isActive ? null : mood)}
-                className="px-5 py-2 rounded-full text-sm font-medium transition-all"
+                className="px-5 py-2 rounded-full text-sm font-medium transition-all cursor-pointer"
                 style={
                   isActive
                     ? {
                         background: "var(--accent)",
                         color: "#000",
-                        boxShadow: "0 0 16px var(--accent-glow)",
+                        boxShadow: "0 0 18px var(--accent-glow-strong)",
                       }
                     : {
                         background: "rgba(255,255,255,0.05)",
-                        color: "rgba(255,255,255,0.65)",
-                        border: "1px solid rgba(255,255,255,0.08)",
+                        color: "rgba(255,255,255,0.78)",
+                        border: "1px solid rgba(255,255,255,0.10)",
                       }
                 }
               >
@@ -623,7 +730,7 @@ export const Home: React.FC = () => {
             <h2 className="text-xl font-bold text-white mb-2">
               Unlock Your Music
             </h2>
-            <p className="text-sm text-white/40 max-w-xs">
+            <p className="text-sm text-white/65 max-w-xs">
               Sign in to access your playlists, liked songs, and listening
               history.
             </p>

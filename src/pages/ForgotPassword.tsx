@@ -115,17 +115,22 @@ export const ForgotPassword = () => {
                       Enter your email address and we'll send you a link to reset your password.
                     </p>
                     <label
+                      htmlFor="forgot-email"
                       className="block text-sm font-medium mb-2"
                       style={{ color: COLORS.textSecondary }}
                     >
                       Email Address
                     </label>
                     <AnimatedInput
+                      id="forgot-email"
+                      name="email"
                       type="email"
+                      autoComplete="email"
                       placeholder="you@example.com"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       error={error}
+                      disabled={loading}
                     />
                   </motion.div>
 

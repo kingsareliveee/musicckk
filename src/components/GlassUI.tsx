@@ -174,6 +174,7 @@ export const BlurImage = ({ src, alt, className = '' }: BlurImageProps) => {
 };
 
 interface AnimatedInputProps {
+  id?: string;
   type?: string;
   placeholder?: string;
   value?: string;
@@ -181,9 +182,12 @@ interface AnimatedInputProps {
   error?: string;
   className?: string;
   name?: string;
+  autoComplete?: string;
+  disabled?: boolean;
 }
 
 export const AnimatedInput = ({
+  id,
   type = 'text',
   placeholder = '',
   value,
@@ -191,21 +195,27 @@ export const AnimatedInput = ({
   error,
   className = '',
   name,
+  autoComplete,
+  disabled = false,
 }: AnimatedInputProps) => {
   return (
     <div className="relative">
       <motion.input
+        id={id}
         type={type}
         placeholder={placeholder}
         value={value}
         onChange={onChange}
         name={name}
+        autoComplete={autoComplete}
+        disabled={disabled}
         className={`
-          w-full px-4 py-3 rounded-lg
+          w-full px-4 py-3 rounded-xl
           bg-white/[0.05] backdrop-blur-md
-          border border-white/[0.1]
-          text-white placeholder:text-white/40
-          focus:outline-none focus:border-white/[0.3] focus:bg-white/[0.08]
+          border border-white/[0.12]
+          text-white placeholder:text-white/45
+          focus:outline-none focus:border-white/[0.35] focus:bg-white/[0.09]
+          disabled:opacity-60 disabled:cursor-not-allowed
           transition-all duration-300
           ${error ? 'border-red-500/50' : ''}
           ${className}

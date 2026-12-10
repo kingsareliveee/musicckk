@@ -54,16 +54,18 @@ export const Sidebar: React.FC = () => {
 
       {/* Playlists Section */}
       <div className="flex items-center justify-between px-3 mb-3">
-        <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/30">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/55">
           Your Playlists
         </span>
         {user && (
           <motion.button
+            type="button"
+            aria-label="Create playlist"
             whileHover={{ scale: 1.1 }}
             whileTap={{ scale: 0.95 }}
             onClick={() => setIsModalOpen(true)}
-            className="w-6 h-6 rounded-full flex items-center justify-center text-white/40 hover:text-white transition-colors"
-            style={{ background: "rgba(255,255,255,0.06)" }}
+            className="w-6 h-6 rounded-full flex items-center justify-center text-white/60 hover:text-white transition-colors"
+            style={{ background: "rgba(255,255,255,0.08)" }}
           >
             <Plus className="w-3.5 h-3.5" />
           </motion.button>
@@ -73,18 +75,18 @@ export const Sidebar: React.FC = () => {
       {/* Playlist list */}
       <div className="flex-1 overflow-y-auto hide-scrollbar flex flex-col gap-0.5">
         {!user ? (
-          <div className="px-3 py-2 text-xs text-white/25">
+          <div className="px-3 py-2 text-xs text-white/55">
             Sign in to see your playlists
           </div>
         ) : playlists.length === 0 ? (
           <div className="flex flex-col items-center gap-3 py-6 px-3">
             <div
               className="w-12 h-12 rounded-xl flex items-center justify-center"
-              style={{ background: "rgba(255,255,255,0.04)" }}
+              style={{ background: "rgba(255,255,255,0.05)" }}
             >
-              <Music className="w-5 h-5 text-white/20" />
+              <Music className="w-5 h-5 text-white/40" />
             </div>
-            <p className="text-xs text-white/25 text-center leading-relaxed">
+            <p className="text-xs text-white/55 text-center leading-relaxed">
               No playlists yet.{"\n"}Create one above.
             </p>
           </div>
@@ -124,7 +126,7 @@ export const Sidebar: React.FC = () => {
                 <span className="text-sm font-medium text-white/70 group-hover:text-white transition-colors truncate">
                   {playlist.name}
                 </span>
-                <span className="text-xs text-white/30">
+                <span className="text-xs text-white/55">
                   {playlist.songs?.length ?? 0} songs
                 </span>
               </div>
@@ -137,18 +139,20 @@ export const Sidebar: React.FC = () => {
       <div className="mt-auto pt-5 flex flex-col gap-4">
         {/* Theme switcher */}
         <div className="px-3">
-          <span className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-white/25 mb-3">
+          <span className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-white/55 mb-3">
             Theme
           </span>
           <div className="flex items-center gap-2.5">
             {THEMES.map((t) => (
               <motion.button
                 key={t.key}
+                type="button"
+                aria-label={`Switch theme to ${t.label}`}
                 whileHover={{ scale: 1.2 }}
                 whileTap={{ scale: 0.9 }}
                 onClick={() => setTheme(t.key as ThemeKey)}
                 title={t.label}
-                className="relative w-5 h-5 rounded-full flex-shrink-0"
+                className="relative w-5 h-5 rounded-full flex-shrink-0 cursor-pointer"
                 style={{ background: t.color }}
               >
                 {theme.key === t.key && (
@@ -195,13 +199,15 @@ export const Sidebar: React.FC = () => {
                 <p className="text-sm font-medium text-white truncate">
                   {user.user_metadata?.full_name ?? "User"}
                 </p>
-                <p className="text-xs text-white/35 truncate">{user.email}</p>
+                <p className="text-xs text-white/60 truncate">{user.email}</p>
               </div>
               <motion.button
+                type="button"
+                aria-label="Logout"
                 whileHover={{ scale: 1.1 }}
                 whileTap={{ scale: 0.95 }}
                 onClick={logout}
-                className="opacity-0 group-hover:opacity-100 transition-opacity p-1.5 rounded-lg text-white/40 hover:text-white"
+                className="opacity-0 group-hover:opacity-100 transition-opacity p-1.5 rounded-lg text-white/60 hover:text-white"
                 title="Logout"
               >
                 <LogOut className="w-4 h-4" />
@@ -249,7 +255,7 @@ const NavItem = ({
         "relative flex items-center gap-3.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200",
         isActive
           ? "text-white"
-          : "text-white/40 hover:text-white/70"
+          : "text-white/60 hover:text-white/90"
       )
     }
   >

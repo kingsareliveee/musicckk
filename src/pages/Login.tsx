@@ -7,17 +7,7 @@ import { supabase } from '../lib/supabase';
 import toast from 'react-hot-toast';
 import { formatAuthError, GUEST_MODE_KEY } from '../utils/authErrors';
 
-// Google Font: Righteous
-const fontLink = document.getElementById('login-font-link') || (() => {
-  const link = document.createElement('link');
-  link.id = 'login-font-link';
-  link.rel = 'stylesheet';
-  link.href = 'https://fonts.googleapis.com/css2?family=Righteous&display=swap';
-  document.head.appendChild(link);
-  return link;
-})();
-void fontLink;
-
+// Accessible auth form inputs (Righteous font loaded non-blocking via index.html)
 export { GUEST_MODE_KEY };
 
 export const Login = () => {
@@ -148,7 +138,7 @@ export const Login = () => {
 
           {/* Login Card */}
           <motion.div variants={itemVariants}>
-            <GlassCard variant="lg" className="p-8 border border-white/5" interactive={false}>
+            <GlassCard variant="lg" className="p-8 border border-white/10 glass-card-surface" interactive={false}>
               <form onSubmit={handleLogin} className="space-y-4">
                 {formError && (
                   <div
@@ -161,34 +151,44 @@ export const Login = () => {
                 {/* Email */}
                 <motion.div variants={itemVariants}>
                   <label
+                    htmlFor="login-email"
                     className="block text-sm font-medium mb-2"
                     style={{ color: COLORS.textSecondary }}
                   >
                     Email
                   </label>
                   <AnimatedInput
+                    id="login-email"
+                    name="email"
                     type="email"
+                    autoComplete="email"
                     placeholder="you@example.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     error={errors.email}
+                    disabled={loading}
                   />
                 </motion.div>
 
                 {/* Password */}
                 <motion.div variants={itemVariants}>
                   <label
+                    htmlFor="login-password"
                     className="block text-sm font-medium mb-2"
                     style={{ color: COLORS.textSecondary }}
                   >
                     Password
                   </label>
                   <AnimatedInput
+                    id="login-password"
+                    name="password"
                     type="password"
+                    autoComplete="current-password"
                     placeholder="••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     error={errors.password}
+                    disabled={loading}
                   />
                 </motion.div>
 
@@ -259,7 +259,7 @@ export const Login = () => {
             >
               Continue as Guest
             </PremiumButton>
-            <p className="text-center text-[11px] mt-2" style={{ color: COLORS.textTertiary }}>
+            <p className="text-center text-xs mt-2.5" style={{ color: 'rgba(255,255,255,0.60)' }}>
               Browse music without an account. Some features limited.
             </p>
           </motion.div>

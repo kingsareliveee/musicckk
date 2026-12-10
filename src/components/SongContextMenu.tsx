@@ -56,12 +56,15 @@ export const SongContextMenu: React.FC<SongContextMenuProps> = ({ song, classNam
   return (
     <div className={cn("relative", className)} ref={menuRef}>
       <button
+        type="button"
+        aria-label={`More options for ${song.title}`}
+        title={`More options for ${song.title}`}
         onClick={(e) => {
           e.stopPropagation();
           setIsOpen(!isOpen);
           setShowPlaylists(false);
         }}
-        className="p-2 rounded-full hover:bg-white/10 text-text-secondary hover:text-white transition-colors"
+        className="p-2 rounded-full hover:bg-white/10 text-white/60 hover:text-white transition-colors"
       >
         <MoreHorizontal className="w-5 h-5" />
       </button>

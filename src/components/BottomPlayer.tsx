@@ -85,8 +85,9 @@ export const BottomPlayer: React.FC = () => {
         transition={{ type: "spring", stiffness: 300, damping: 30 }}
         className="relative overflow-hidden rounded-2xl glass-player"
         style={{
+          border: "1px solid rgba(255,255,255,0.11)",
           boxShadow:
-            "0 -4px 40px rgba(0,0,0,0.6), 0 8px 32px rgba(0,0,0,0.5), 0 0 80px rgba(var(--ambient-r),var(--ambient-g),var(--ambient-b),0.08)",
+            "inset 0 1px 0 rgba(255,255,255,0.09), 0 -4px 40px rgba(0,0,0,0.6), 0 12px 36px rgba(0,0,0,0.55), 0 0 80px rgba(var(--ambient-r),var(--ambient-g),var(--ambient-b),0.12)",
         }}
       >
         {/* Ambient glow under player */}
@@ -164,11 +165,13 @@ export const BottomPlayer: React.FC = () => {
 
               {/* Like — mobile visible */}
               <motion.button
+                type="button"
+                aria-label={isLiked(currentSong.videoId) ? "Remove from liked songs" : "Add to liked songs"}
                 whileHover={{ scale: 1.15 }}
                 whileTap={{ scale: 0.9 }}
                 onClick={() => toggleLike(currentSong)}
                 className="flex-shrink-0 p-1.5 ml-1"
-                style={{ color: isLiked(currentSong.videoId) ? "var(--accent)" : "rgba(255,255,255,0.30)" }}
+                style={{ color: isLiked(currentSong.videoId) ? "var(--accent)" : "rgba(255,255,255,0.45)" }}
               >
                 <Heart
                   className="w-4 h-4"
@@ -183,28 +186,34 @@ export const BottomPlayer: React.FC = () => {
               <div className="flex items-center gap-2 md:gap-4">
                 {/* Shuffle (desktop only) */}
                 <motion.button
+                  type="button"
+                  aria-label="Toggle shuffle"
                   whileHover={{ scale: 1.1 }}
                   whileTap={{ scale: 0.9 }}
                   onClick={toggleShuffle}
                   className="hidden md:flex p-1.5 transition-colors"
-                  style={{ color: isShuffle ? "var(--accent)" : "rgba(255,255,255,0.35)" }}
+                  style={{ color: isShuffle ? "var(--accent)" : "rgba(255,255,255,0.50)" }}
                 >
                   <Shuffle className="w-4 h-4" />
                 </motion.button>
 
                 {/* Previous (desktop only) */}
                 <motion.button
+                  type="button"
+                  aria-label="Previous song"
                   whileHover={{ scale: 1.1 }}
                   whileTap={{ scale: 0.9 }}
                   onClick={playPrevious}
                   className="hidden md:flex p-1.5"
-                  style={{ color: "rgba(255,255,255,0.60)" }}
+                  style={{ color: "rgba(255,255,255,0.75)" }}
                 >
                   <SkipBack className="w-5 h-5 fill-current" />
                 </motion.button>
 
                 {/* Play / Pause */}
                 <motion.button
+                  type="button"
+                  aria-label={isPlaying ? "Pause" : "Play"}
                   whileHover={{ scale: 1.06 }}
                   whileTap={{ scale: 0.94 }}
                   onClick={() => {
@@ -214,7 +223,7 @@ export const BottomPlayer: React.FC = () => {
                   style={{
                     background: "var(--accent)",
                     boxShadow: isPlaying
-                      ? "0 0 20px var(--accent-glow), 0 4px 12px rgba(0,0,0,0.4)"
+                      ? "0 0 22px var(--accent-glow-strong), 0 4px 12px rgba(0,0,0,0.4)"
                       : "0 4px 12px rgba(0,0,0,0.4)",
                   }}
                 >
@@ -227,11 +236,13 @@ export const BottomPlayer: React.FC = () => {
 
                 {/* Next (mobile & desktop) */}
                 <motion.button
+                  type="button"
+                  aria-label="Next song"
                   whileHover={{ scale: 1.1 }}
                   whileTap={{ scale: 0.9 }}
                   onClick={playNext}
                   className="flex p-1.5"
-                  style={{ color: "rgba(255,255,255,0.70)" }}
+                  style={{ color: "rgba(255,255,255,0.80)" }}
                   title="Next song"
                 >
                   <SkipForward className="w-5 h-5 fill-current" />
@@ -239,11 +250,13 @@ export const BottomPlayer: React.FC = () => {
 
                 {/* Repeat (desktop only) */}
                 <motion.button
+                  type="button"
+                  aria-label="Toggle repeat mode"
                   whileHover={{ scale: 1.1 }}
                   whileTap={{ scale: 0.9 }}
                   onClick={toggleRepeat}
                   className="hidden md:flex p-1.5 transition-colors"
-                  style={{ color: repeatMode !== "none" ? "var(--accent)" : "rgba(255,255,255,0.35)" }}
+                  style={{ color: repeatMode !== "none" ? "var(--accent)" : "rgba(255,255,255,0.50)" }}
                 >
                   {repeatMode === "one" ? (
                     <Repeat1 className="w-4 h-4" />

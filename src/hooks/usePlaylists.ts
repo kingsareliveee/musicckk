@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { useLibraryStore, type Playlist } from '../store/useLibraryStore';
 import type { Song } from '../store/usePlayerStore';
+import { logUserEvent } from '../services/musicEngine';
 import toast from 'react-hot-toast';
 
 /** Convert "m:ss" or "h:mm:ss" duration string to total seconds (int). */
@@ -32,30 +33,56 @@ export const usePlaylists = () => {
 
     const fetchPlaylists = async () => {
       try {
-        const { data, error } = await supabase
+        // Try new schema (playlists + playlist_tracks) first, fall back to legacy playlist_songs
+        let data: any[] | null = null;
+        const primary = await (supabase as any)
           .from('playlists')
-          .select('*, playlist_songs(*)')
+          .select('*, playlist_tracks(*), playlist_songs(*)')
           .eq('user_id', user.id)
           .order('created_at', { ascending: false });
-          
-        if (error) throw error;
-        
-        const formattedPlaylists: Playlist[] = data.map((p: any) => ({
-          id: p.id,
-          user_id: p.user_id,
-          name: p.name,
-          created_at: p.created_at,
-          songs: (p.playlist_songs || [])
-            .sort((a: any, b: any) => (a.position || 0) - (b.position || 0))
-            .map((ps: any) => ({
-              videoId: ps.song_id,
-              title: ps.title,
-              artist: ps.artist,
-              thumbnail: '', // remote table has no thumbnail column
-              duration: secondsToDuration(ps.duration),
-            } as Song))
-        }));
-        
+
+        if (!primary.error) {
+          data = primary.data;
+        } else {
+          const fallback = await supabase
+            .from('playlists')
+            .select('*, playlist_songs(*)')
+            .eq('user_id', user.id)
+            .order('created_at', { ascending: false });
+          if (fallback.error) throw fallback.error;
+          data = fallback.data;
+        }
+
+        const formattedPlaylists: Playlist[] = (data || []).map((p: any) => {
+          const rawTracks = Array.isArray(p.playlist_tracks) && p.playlist_tracks.length > 0
+            ? p.playlist_tracks.map((pt: any) => ({
+                videoId: pt.id || `${pt.artist_name}::${pt.track_name}`,
+                title: pt.track_name,
+                artist: pt.artist_name,
+                thumbnail: pt.album_art || '',
+                previewUrl: pt.preview_url || '',
+                streamUrl: pt.preview_url || '',
+                duration: '0:30',
+              } as Song))
+            : (p.playlist_songs || [])
+                .sort((a: any, b: any) => (a.position || 0) - (b.position || 0))
+                .map((ps: any) => ({
+                  videoId: ps.song_id,
+                  title: ps.title,
+                  artist: ps.artist,
+                  thumbnail: ps.thumbnail || '',
+                  duration: secondsToDuration(ps.duration),
+                } as Song));
+
+          return {
+            id: p.id,
+            user_id: p.user_id,
+            name: p.title || p.name || 'Untitled Playlist',
+            created_at: p.created_at,
+            songs: rawTracks,
+          };
+        });
+
         setPlaylists(formattedPlaylists);
       } catch (err) {
         console.error('[usePlaylists] Failed to fetch playlists:', err);
@@ -146,34 +173,47 @@ export const usePlaylists = () => {
     if (!user) return;
     
     try {
-      // Check for duplicates first
-      const { data: existing } = await supabase
-        .from('playlist_songs')
-        .select('id')
-        .eq('playlist_id', playlistId)
-        .eq('song_id', song.videoId)
-        .single();
-        
-      if (existing) {
-        toast.error('Song already in playlist');
-        return;
-      }
-
-      const { error } = await supabase
-        .from('playlist_songs')
+      // Try inserting into playlist_tracks (001_init.sql schema), fallback to playlist_songs
+      const trackInsert = await (supabase as any)
+        .from('playlist_tracks')
         .insert({
           playlist_id: playlistId,
-          song_id: song.videoId,
-          title: song.title,
-          artist: song.artist,
-          duration: durationToSeconds(song.duration),
-          position: playlists.find(p => p.id === playlistId)?.songs?.length || 0
+          track_name: song.title,
+          artist_name: song.artist,
+          album_art: song.thumbnail || null,
+          preview_url: song.previewUrl || song.streamUrl || null,
         });
-        
-      if (error) throw error;
+
+      if (trackInsert.error) {
+        const { data: existing } = await supabase
+          .from('playlist_songs')
+          .select('id')
+          .eq('playlist_id', playlistId)
+          .eq('song_id', song.videoId)
+          .maybeSingle();
+
+        if (existing) {
+          toast.error('Song already in playlist');
+          return;
+        }
+
+        const { error } = await supabase
+          .from('playlist_songs')
+          .insert({
+            playlist_id: playlistId,
+            song_id: song.videoId,
+            title: song.title,
+            artist: song.artist,
+            thumbnail: song.thumbnail || null,
+            duration: durationToSeconds(song.duration),
+            position: playlists.find(p => p.id === playlistId)?.songs?.length || 0
+          });
+        if (error) throw error;
+      }
+
+      logUserEvent(user.id, 'added_to_playlist', song.title, song.artist);
       toast.success(`Added to playlist`);
-      
-      // Update local state
+
       setPlaylists(playlists.map(p => {
         if (p.id === playlistId) {
           return { ...p, songs: [...(p.songs || []), song] };
@@ -187,13 +227,29 @@ export const usePlaylists = () => {
 
   const removeSongFromPlaylist = async (playlistId: string, songId: string) => {
     try {
-      const { error } = await supabase
+      const targetPlaylist = playlists.find((p) => p.id === playlistId);
+      const targetSong = targetPlaylist?.songs?.find((s) => s.videoId === songId);
+
+      await (supabase as any)
+        .from('playlist_tracks')
+        .delete()
+        .eq('playlist_id', playlistId)
+        .eq('id', songId);
+
+      if (targetSong) {
+        await (supabase as any)
+          .from('playlist_tracks')
+          .delete()
+          .eq('playlist_id', playlistId)
+          .eq('track_name', targetSong.title)
+          .eq('artist_name', targetSong.artist);
+      }
+
+      await supabase
         .from('playlist_songs')
         .delete()
         .eq('playlist_id', playlistId)
         .eq('song_id', songId);
-        
-      if (error) throw error;
       
       setPlaylists(playlists.map(p => {
         if (p.id === playlistId) {

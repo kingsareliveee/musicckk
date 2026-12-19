@@ -11,6 +11,9 @@ import {
   ListMusic,
   Download,
   Loader2,
+  Plus,
+  RefreshCw,
+  Sparkles,
 } from "lucide-react";
 import { usePlaylists } from "../hooks/usePlaylists";
 import { usePlayerStore, type Song } from "../store/usePlayerStore";
@@ -21,6 +24,9 @@ import { supabase } from "../lib/supabase";
 import { useLibraryStore, type Playlist } from "../store/useLibraryStore";
 import toast from "react-hot-toast";
 import { getPlaylistById } from "../lib/jiosaavn";
+import { fetchPlaylistSuggestions } from "../services/musicEngine";
+import { normalizeTitle } from "../utils/trackNormalization";
+import { getOptimizedImageUrl } from "../utils/imageOptimizer";
 
 const cardVariants = {
   hidden: { opacity: 0, y: 14 },
@@ -48,7 +54,7 @@ export const PlaylistDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
 
-  const { playlists, deletePlaylist, removeSongFromPlaylist } = usePlaylists();
+  const { playlists, deletePlaylist, removeSongFromPlaylist, addSongToPlaylist } = usePlaylists();
   const { addPlaylist } = useLibraryStore();
 
   const {
@@ -70,6 +76,8 @@ export const PlaylistDetail: React.FC = () => {
   const [error, setError] = useState("");
   const [importing, setImporting] = useState(false);
   const [isLiked, setIsLiked] = useState(false);
+  const [recommendedTracks, setRecommendedTracks] = useState<Song[]>([]);
+  const [recLoading, setRecLoading] = useState(false);
 
   // Fetch external playlist if applicable
   useEffect(() => {
@@ -110,6 +118,37 @@ export const PlaylistDetail: React.FC = () => {
   const thumbnail = isExternalPlaylist
     ? ytPlaylist?.thumbnail || ""
     : songList[0]?.thumbnail || "";
+
+  const loadPlaylistRecommendations = async () => {
+    if (songList.length === 0) {
+      setRecommendedTracks([]);
+      return;
+    }
+    setRecLoading(true);
+    try {
+      const tracksInput = songList.map((s: Song) => ({
+        track: s.title,
+        artist: s.artist,
+      }));
+      const excludeNormalizedTitles = songList.map((s: Song) => normalizeTitle(s.title));
+      const recs = await fetchPlaylistSuggestions({
+        tracks: tracksInput,
+        excludeNormalizedTitles,
+      });
+      setRecommendedTracks(recs);
+    } catch {
+      // Non-fatal
+    } finally {
+      setRecLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isExternalPlaylist && songList.length > 0 && recommendedTracks.length === 0) {
+      loadPlaylistRecommendations();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, songList.length, isExternalPlaylist]);
 
   /** Play a specific song from the list, setting the rest as queue */
   const handlePlaySong = (song: Song, index: number) => {
@@ -513,6 +552,86 @@ export const PlaylistDetail: React.FC = () => {
             </motion.div>
           ))}
         </div>
+      )}
+
+      {/* ── Recommended Based on This Playlist ──────────── */}
+      {!isExternalPlaylist && songList.length > 0 && (
+        <section className="pt-6 border-t border-white/10">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#1DB954]" />
+                <h2 className="text-lg font-bold text-white">
+                  Recommended Based on This Playlist
+                </h2>
+              </div>
+              <p className="text-xs text-white/60 mt-0.5">
+                Fresh tracks matched to this playlist without duplicate titles
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={loadPlaylistRecommendations}
+              disabled={recLoading}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#181818] hover:bg-white/10 text-white/80 border border-white/10 transition-colors cursor-pointer disabled:opacity-40"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${recLoading ? "animate-spin" : ""}`} />
+              Refresh
+            </button>
+          </div>
+
+          {recLoading ? (
+            <div className="flex flex-col gap-2">
+              <SkeletonLoader variant="list" count={5} />
+            </div>
+          ) : recommendedTracks.length === 0 ? (
+            <p className="text-sm text-white/50 py-4">
+              No recommendations available right now. Try refreshing!
+            </p>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              {recommendedTracks.map((rec) => (
+                <div
+                  key={rec.videoId}
+                  onClick={() => handlePlaySong(rec, 0)}
+                  className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#181818]/70 hover:bg-white/[0.07] border border-white/[0.05] cursor-pointer transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <img
+                      src={getOptimizedImageUrl(rec.thumbnail, "sm")}
+                      alt={rec.title}
+                      className="w-11 h-11 rounded-lg object-cover flex-shrink-0"
+                      loading="lazy"
+                    />
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-sm font-semibold text-white truncate">
+                        {rec.title}
+                      </span>
+                      <span className="text-xs text-white/60 truncate">
+                        {rec.artist}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      if (!id) return;
+                      await addSongToPlaylist(id, rec);
+                      setRecommendedTracks((prev) =>
+                        prev.filter((t) => t.videoId !== rec.videoId)
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-white/10 hover:bg-[#1DB954] hover:text-black text-white border border-white/15 transition-all shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       )}
     </div>
   );

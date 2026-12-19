@@ -5,6 +5,7 @@ import { useRecentlyPlayed } from "../hooks/useRecentlyPlayed";
 import { getSongById } from "../lib/jiosaavn";
 import { upsertListeningHistory, guestUpsert } from "../lib/listeningHistory";
 import { useLibraryStore } from "../store/useLibraryStore";
+import { logUserEvent } from "../services/musicEngine";
 
 /**
  * AudioProvider — Bridges singleton AudioEngine with the Zustand player store.
@@ -23,6 +24,7 @@ interface ListenSession {
   startedAt: number;
   accumulatedSeconds: number;
   committed: boolean;
+  completedEventLogged?: boolean;
 }
 let currentListenSession: ListenSession | null = null;
 
@@ -31,6 +33,10 @@ async function maybeCommitHistory(
   totalDurationSeconds: number,
   userId: string | null,
 ): Promise<void> {
+  if (!session.completedEventLogged && totalDurationSeconds > 0 && session.accumulatedSeconds >= totalDurationSeconds * 0.8) {
+    session.completedEventLogged = true;
+    logUserEvent(userId, "play_completed", session.song.title, session.song.artist);
+  }
   if (session.committed) return;
   const { accumulatedSeconds } = session;
   const threshold50pct = totalDurationSeconds > 0 ? totalDurationSeconds * 0.5 : Infinity;
@@ -160,6 +166,20 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
             currentListenSession.accumulatedSeconds,
             time
           );
+          const totalDur = storeRef.current.duration || 0;
+          if (
+            !currentListenSession.completedEventLogged &&
+            totalDur > 0 &&
+            currentListenSession.accumulatedSeconds >= totalDur * 0.8
+          ) {
+            currentListenSession.completedEventLogged = true;
+            logUserEvent(
+              userRef.current,
+              "play_completed",
+              currentListenSession.song.title,
+              currentListenSession.song.artist
+            );
+          }
         }
       },
       onDurationChange: (dur) => {
@@ -266,7 +286,7 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
       storeRef.current.playPrevious();
     });
     navigator.mediaSession.setActionHandler("nexttrack", () => {
-      storeRef.current.playNext();
+      storeRef.current.playNext(true);
     });
     navigator.mediaSession.setActionHandler("seekto", (details) => {
       if (typeof details.seekTime === "number") {

@@ -1,16 +1,23 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 
-export type ThemeKey = "mint" | "ocean" | "rose" | "gold";
+export type ThemeKey = "spotify" | "mint" | "ocean" | "rose" | "gold";
 
 export interface Theme {
   key: ThemeKey;
   label: string;
-  color: string;     // hex for UI display
-  rgb: string;       // "r, g, b" for CSS rgba()
-  glow: string;      // rgba glow color
+  color: string;
+  rgb: string;
+  glow: string;
 }
 
 export const THEMES: Theme[] = [
+  {
+    key: "spotify",
+    label: "Spotify",
+    color: "#1DB954",
+    rgb: "29, 185, 84",
+    glow: "rgba(29, 185, 84, 0.24)",
+  },
   {
     key: "mint",
     label: "Mint",
@@ -58,7 +65,7 @@ function applyTheme(theme: Theme) {
   root.style.setProperty("--accent", theme.color);
   root.style.setProperty("--accent-rgb", theme.rgb);
   root.style.setProperty("--accent-glow", theme.glow);
-  root.style.setProperty("--accent-glow-strong", theme.glow.replace("0.20", "0.40"));
+  root.style.setProperty("--accent-glow-strong", theme.glow.replace(/0\.\d+\)/, "0.42)"));
 }
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -71,7 +78,6 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   });
 
-  // Apply on mount and whenever theme changes
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);

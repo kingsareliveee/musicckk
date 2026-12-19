@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   Play, Pause, SkipBack, SkipForward, Heart,
   Shuffle, Repeat, Repeat1, Volume2, VolumeX,
-  ChevronUp,
+  ChevronUp, Ban,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { usePlayerStore } from "../store/usePlayerStore";
@@ -11,6 +11,7 @@ import { useLikedSongs } from "../hooks/useLikedSongs";
 import { extractDominantColor, applyAmbientColor } from "../utils/colorExtractor";
 import { InteractiveSeekBar } from "./InteractiveSeekBar";
 import { getOptimizedImageUrl } from "../utils/imageOptimizer";
+import toast from "react-hot-toast";
 
 const NowPlayingPanel = lazy(() =>
   import("./NowPlayingPanel").then((m) => ({ default: m.NowPlayingPanel }))
@@ -36,6 +37,7 @@ export const BottomPlayer: React.FC = () => {
     togglePlay,
     playNext,
     playPrevious,
+    hideAndSkipCurrent,
     setVolume,
     toggleShuffle,
     toggleRepeat,
@@ -178,6 +180,23 @@ export const BottomPlayer: React.FC = () => {
                   fill={isLiked(currentSong.videoId) ? "currentColor" : "none"}
                 />
               </motion.button>
+
+              {/* Not Interested / Hide — skips immediately */}
+              <motion.button
+                type="button"
+                aria-label="Not interested — hide and skip track"
+                title="Not interested"
+                whileHover={{ scale: 1.15 }}
+                whileTap={{ scale: 0.9 }}
+                onClick={() => {
+                  const title = currentSong.title;
+                  hideAndSkipCurrent();
+                  toast.success(`Hidden "${title}" from recommendations`);
+                }}
+                className="flex-shrink-0 p-1.5 text-white/45 hover:text-red-400 transition-colors"
+              >
+                <Ban className="w-4 h-4" />
+              </motion.button>
             </div>
 
             {/* ── CENTER: Controls (desktop) / Play only (mobile) ── */}
@@ -240,7 +259,7 @@ export const BottomPlayer: React.FC = () => {
                   aria-label="Next song"
                   whileHover={{ scale: 1.1 }}
                   whileTap={{ scale: 0.9 }}
-                  onClick={playNext}
+                  onClick={() => playNext(true)}
                   className="flex p-1.5"
                   style={{ color: "rgba(255,255,255,0.80)" }}
                   title="Next song"

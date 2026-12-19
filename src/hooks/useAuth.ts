@@ -4,10 +4,8 @@ import { useLibraryStore } from '../store/useLibraryStore';
 import toast from 'react-hot-toast';
 import type { User } from '@supabase/supabase-js';
 
-/**
- * Synchronously read cached Supabase session user from localStorage so first
- * render is never blocked waiting on a network token-refresh round trip.
- */
+const SIGNED_OUT_FLAG = 'musick-explicit-signout';
+
 function readCachedAuthUser(): User | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -29,15 +27,13 @@ function readCachedAuthUser(): User | null {
   return null;
 }
 
-// Module-level state for single subscription
 let globalUser: User | null = readCachedAuthUser();
-// Never block first render on auth token refresh
 let globalLoading = false;
 let lastProcessedUserId = '';
+let anonAttempted = false;
 const listeners = new Set<(user: User | null, loading: boolean, event?: string) => void>();
 let globalSubscription: { unsubscribe: () => void } | null = null;
 
-// Hydrate store immediately if cached user exists
 if (globalUser && !useLibraryStore.getState().user) {
   useLibraryStore.getState().setUser(globalUser);
 }
@@ -54,7 +50,7 @@ const handleProfileUpsert = async (authUser: User) => {
         { onConflict: 'id' }
       );
 
-    if (error) {
+    if (error && !error.message.includes('does not exist')) {
       console.error('[useAuth] profile upsert failed:', error.message);
     }
   } catch (err) {
@@ -62,10 +58,28 @@ const handleProfileUpsert = async (authUser: User) => {
   }
 };
 
+const tryAnonymousSignIn = async (setUser: (user: User | null) => void) => {
+  if (anonAttempted) return;
+  try {
+    if (sessionStorage.getItem(SIGNED_OUT_FLAG) === '1') return;
+  } catch {}
+  anonAttempted = true;
+
+  try {
+    const { data, error } = await supabase.auth.signInAnonymously();
+    if (!error && data?.user) {
+      globalUser = data.user;
+      setUser(globalUser);
+      listeners.forEach((l) => l(globalUser, false, 'SIGNED_IN'));
+    }
+  } catch {
+    // Anonymous auth may be disabled or proxy unreachable; guest mode still works
+  }
+};
+
 const initGlobalAuthListener = (setUser: (user: User | null) => void, clearStore: () => void) => {
   if (globalSubscription) return;
 
-  // 1. Subscribe to auth events first
   const {
     data: { subscription },
   } = supabase.auth.onAuthStateChange((event, session) => {
@@ -78,6 +92,10 @@ const initGlobalAuthListener = (setUser: (user: User | null) => void, clearStore
       if (event === 'SIGNED_OUT') {
         lastProcessedUserId = '';
       }
+    } else {
+      try {
+        sessionStorage.removeItem(SIGNED_OUT_FLAG);
+      } catch {}
     }
 
     listeners.forEach((l) => l(globalUser, globalLoading, event));
@@ -85,21 +103,22 @@ const initGlobalAuthListener = (setUser: (user: User | null) => void, clearStore
 
   globalSubscription = subscription;
 
-  // 2. Refresh/verify session in the background without blocking initial paint
   supabase.auth
     .getSession()
-    .then(({ data: { session } }) => {
+    .then(async ({ data: { session } }) => {
       const nextUser = session?.user ?? null;
-      if (nextUser?.id !== globalUser?.id) {
-        globalUser = nextUser;
-        setUser(globalUser);
-        if (!globalUser) clearStore();
+      if (nextUser) {
+        if (nextUser.id !== globalUser?.id) {
+          globalUser = nextUser;
+          setUser(globalUser);
+        }
+      } else {
+        await tryAnonymousSignIn(setUser);
       }
       globalLoading = false;
       listeners.forEach((l) => l(globalUser, globalLoading, 'INITIAL_SESSION'));
     })
     .catch(() => {
-      // Keep cached session / allow guest usage when offline or proxy unreachable
       globalLoading = false;
       listeners.forEach((l) => l(globalUser, globalLoading, 'INITIAL_SESSION'));
     });
@@ -144,6 +163,9 @@ export const useAuth = () => {
 
   const logout = async () => {
     try {
+      try {
+        sessionStorage.setItem(SIGNED_OUT_FLAG, '1');
+      } catch {}
       const { error } = await supabase.auth.signOut();
       if (error) throw error;
       toast.success('Logged out successfully');
@@ -153,5 +175,26 @@ export const useAuth = () => {
     }
   };
 
-  return { user: storeUser ?? globalUser, loading, logout };
+  const upgradeAnonymousAccount = async (
+    email: string,
+    password: string,
+    fullName?: string
+  ) => {
+    const { data, error } = await supabase.auth.updateUser({
+      email,
+      password,
+      data: fullName ? { full_name: fullName } : undefined,
+    });
+    if (error) throw error;
+    if (data?.user) {
+      globalUser = data.user;
+      setUser(data.user);
+    }
+    return data;
+  };
+
+  const activeUser = storeUser ?? globalUser;
+  const isAnonymous = !!(activeUser as (User & { is_anonymous?: boolean }) | null)?.is_anonymous;
+
+  return { user: activeUser, isAnonymous, loading, logout, upgradeAnonymousAccount };
 };

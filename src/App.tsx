@@ -1,15 +1,15 @@
 import { useEffect, useState, lazy, Suspense } from "react";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "react-hot-toast";
 import { MainLayout } from "./layouts/MainLayout";
 import { useAuth } from "./hooks/useAuth";
 import { AudioProvider } from "./components/AudioProvider";
 import { ThemeProvider } from "./contexts/ThemeContext";
-import { supabase } from "./lib/supabase";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { SkeletonLoader } from "./components/SkeletonLoader";
 import { GUEST_MODE_KEY } from "./utils/authErrors";
+import { fetchUserSeedArtists } from "./services/musicEngine";
 
 // Route-level code splitting
 const Home = lazy(() => import("./pages/Home").then((m) => ({ default: m.Home })));
@@ -22,15 +22,13 @@ const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m
 const Login = lazy(() => import("./pages/Login").then((m) => ({ default: m.Login })));
 const Signup = lazy(() => import("./pages/Signup").then((m) => ({ default: m.Signup })));
 const ForgotPassword = lazy(() => import("./pages/ForgotPassword").then((m) => ({ default: m.ForgotPassword })));
-const OnboardingTastePicker = lazy(() =>
-  import("./pages/OnboardingTastePicker").then((m) => ({ default: m.OnboardingTastePicker }))
-);
+const Onboarding = lazy(() => import("./pages/Onboarding").then((m) => ({ default: m.Onboarding })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 5 * 60 * 1000, // 5 minutes
-      gcTime: 30 * 60 * 1000, // 30 minutes
+      staleTime: 5 * 60 * 1000,
+      gcTime: 30 * 60 * 1000,
       retry: 1,
       refetchOnWindowFocus: false,
     },
@@ -47,7 +45,7 @@ const PageSkeleton = () => (
 );
 
 const AuthSkeleton = () => (
-  <div className="min-h-screen w-screen flex items-center justify-center bg-[#000000] px-4">
+  <div className="min-h-screen w-screen flex items-center justify-center bg-[#121212] px-4">
     <div className="w-full max-w-md flex flex-col gap-4">
       <div className="h-12 w-40 mx-auto rounded-xl skeleton" />
       <div className="h-80 rounded-2xl skeleton" />
@@ -57,23 +55,27 @@ const AuthSkeleton = () => (
 
 function AppInner() {
   const { user } = useAuth();
+  const location = useLocation();
   const [isGuest, setIsGuest] = useState<boolean>(() => {
     try {
-      return !!sessionStorage.getItem(GUEST_MODE_KEY) || !!localStorage.getItem(GUEST_MODE_KEY);
+      return (
+        !!sessionStorage.getItem(GUEST_MODE_KEY) ||
+        !!localStorage.getItem(GUEST_MODE_KEY) ||
+        true // Anonymous/instant discovery enabled by default
+      );
     } catch {
-      return false;
+      return true;
     }
   });
 
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
 
-  // Sync guest state whenever sessionStorage/localStorage or custom event changes
   useEffect(() => {
     const syncGuest = () => {
       try {
         setIsGuest(!!sessionStorage.getItem(GUEST_MODE_KEY) || !!localStorage.getItem(GUEST_MODE_KEY));
       } catch {
-        setIsGuest(false);
+        setIsGuest(true);
       }
     };
     window.addEventListener("storage", syncGuest);
@@ -84,74 +86,36 @@ function AppInner() {
     };
   }, []);
 
-  // When user logs in, clear guest mode
+  // Check user_seed_artists count (< 3 -> /onboarding)
   useEffect(() => {
-    if (user) {
-      try {
-        sessionStorage.removeItem(GUEST_MODE_KEY);
-        localStorage.removeItem(GUEST_MODE_KEY);
-      } catch {}
-      setIsGuest(false);
-    }
-  }, [user]);
-
-  // Check onboarding status in background without blocking first render
-  useEffect(() => {
-    if (!user) {
-      setNeedsOnboarding(false);
-      return;
-    }
-
     let cancelled = false;
-    const checkPreferences = async () => {
+    const checkSeeds = async () => {
       try {
-        const isLocallyCompleted = localStorage.getItem(`musick-onboarding-completed-${user.id}`);
-        if (isLocallyCompleted === "true" || user.user_metadata?.onboarding_completed) {
-          if (!cancelled) setNeedsOnboarding(false);
-          return;
-        }
-
-        const { data: profile } = await supabase
-          .from("profiles")
-          .select("onboarding_completed")
-          .eq("id", user.id)
-          .single();
-
-        if (profile?.onboarding_completed) {
-          try {
-            localStorage.setItem(`musick-onboarding-completed-${user.id}`, "true");
-          } catch {}
-          if (!cancelled) setNeedsOnboarding(false);
-          return;
-        }
-
-        const { data } = await supabase
-          .from("artist_preferences")
-          .select("id")
-          .eq("user_id", user.id)
-          .limit(1);
-
-        if (data && data.length > 0) {
-          try {
-            localStorage.setItem(`musick-onboarding-completed-${user.id}`, "true");
-          } catch {}
-          if (!cancelled) setNeedsOnboarding(false);
-        } else if (!cancelled) {
-          setNeedsOnboarding(true);
-        }
-      } catch (err) {
-        console.error("Failed to check onboarding state:", err);
+        const seeds = await fetchUserSeedArtists(user?.id);
+        if (cancelled) return;
+        const completedFlag = user?.id
+          ? localStorage.getItem(`musick-onboarding-completed-${user.id}`) === "true"
+          : false;
+        setNeedsOnboarding(seeds.length < 3 && !completedFlag);
+      } catch {
         if (!cancelled) setNeedsOnboarding(false);
       }
     };
-
-    checkPreferences();
+    checkSeeds();
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user?.id]);
 
   const canAccess = !!user || isGuest;
+  const isAuthPage =
+    location.pathname === "/login" ||
+    location.pathname === "/signup" ||
+    location.pathname === "/forgot-password";
+
+  if (needsOnboarding && canAccess && !isAuthPage && location.pathname !== "/onboarding") {
+    return <Navigate to="/onboarding" replace />;
+  }
 
   return (
     <>
@@ -159,9 +123,9 @@ function AppInner() {
         position="bottom-right"
         toastOptions={{
           style: {
-            background: "#141414",
+            background: "#181818",
             color: "#fff",
-            border: "1px solid rgba(255,255,255,0.08)",
+            border: "1px solid rgba(255,255,255,0.1)",
             borderRadius: "12px",
             fontSize: "14px",
             fontFamily: "'Inter', sans-serif",
@@ -169,12 +133,6 @@ function AppInner() {
           duration: 3000,
         }}
       />
-
-      {needsOnboarding && user && (
-        <Suspense fallback={<AuthSkeleton />}>
-          <OnboardingTastePicker onComplete={() => setNeedsOnboarding(false)} />
-        </Suspense>
-      )}
 
       <Routes>
         {/* Auth routes */}
@@ -203,7 +161,17 @@ function AppInner() {
           }
         />
 
-        {/* Main app — accessible immediately by authed users OR guests */}
+        {/* Onboarding route */}
+        <Route
+          path="/onboarding"
+          element={
+            <Suspense fallback={<AuthSkeleton />}>
+              <Onboarding onComplete={() => setNeedsOnboarding(false)} />
+            </Suspense>
+          }
+        />
+
+        {/* Main app */}
         {canAccess ? (
           <Route
             path="/"

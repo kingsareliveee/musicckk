@@ -14,7 +14,9 @@ import {
   Mic2,
   ListMusic,
   Trash2,
+  Ban,
 } from "lucide-react";
+import toast from "react-hot-toast";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useLikedSongs } from "../hooks/useLikedSongs";
 import { InteractiveSeekBar } from "./InteractiveSeekBar";
@@ -42,6 +44,7 @@ export const NowPlayingPanel: React.FC<NowPlayingPanelProps> = ({ isOpen, onClos
     togglePlay,
     playNext,
     playPrevious,
+    hideAndSkipCurrent,
     toggleShuffle,
     toggleRepeat,
   } = usePlayerStore();
@@ -183,24 +186,41 @@ export const NowPlayingPanel: React.FC<NowPlayingPanelProps> = ({ isOpen, onClos
                         {currentSong.artist}
                       </span>
                     </div>
-                    <motion.button
-                      type="button"
-                      aria-label={isLiked(currentSong.videoId) ? "Unlike song" : "Like song"}
-                      whileHover={{ scale: 1.2 }}
-                      whileTap={{ scale: 0.9 }}
-                      onClick={() => toggleLike(currentSong)}
-                      className="flex-shrink-0 pt-0.5"
-                      style={{
-                        color: isLiked(currentSong.videoId)
-                          ? "var(--accent)"
-                          : "rgba(255,255,255,0.45)",
-                      }}
-                    >
-                      <Heart
-                        className="w-6 h-6"
-                        fill={isLiked(currentSong.videoId) ? "currentColor" : "none"}
-                      />
-                    </motion.button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <motion.button
+                        type="button"
+                        aria-label="Not interested — hide and skip track"
+                        title="Not interested"
+                        whileHover={{ scale: 1.15 }}
+                        whileTap={{ scale: 0.9 }}
+                        onClick={() => {
+                          const t = currentSong.title;
+                          hideAndSkipCurrent();
+                          toast.success(`Hidden "${t}" from recommendations`);
+                        }}
+                        className="p-1.5 text-white/45 hover:text-red-400 transition-colors"
+                      >
+                        <Ban className="w-5 h-5" />
+                      </motion.button>
+                      <motion.button
+                        type="button"
+                        aria-label={isLiked(currentSong.videoId) ? "Unlike song" : "Like song"}
+                        whileHover={{ scale: 1.2 }}
+                        whileTap={{ scale: 0.9 }}
+                        onClick={() => toggleLike(currentSong)}
+                        className="flex-shrink-0 pt-0.5"
+                        style={{
+                          color: isLiked(currentSong.videoId)
+                            ? "var(--accent)"
+                            : "rgba(255,255,255,0.45)",
+                        }}
+                      >
+                        <Heart
+                          className="w-6 h-6"
+                          fill={isLiked(currentSong.videoId) ? "currentColor" : "none"}
+                        />
+                      </motion.button>
+                    </div>
                   </div>
 
                   {/* Seekbar */}
@@ -257,7 +277,7 @@ export const NowPlayingPanel: React.FC<NowPlayingPanelProps> = ({ isOpen, onClos
                       aria-label="Next song"
                       whileHover={{ scale: 1.1 }}
                       whileTap={{ scale: 0.9 }}
-                      onClick={playNext}
+                      onClick={() => playNext(true)}
                       style={{ color: "rgba(255,255,255,0.80)" }}
                     >
                       <SkipForward className="w-6 h-6 fill-current" />

@@ -474,7 +474,7 @@ export const SongDetail: React.FC = () => {
             <motion.button
               whileHover={{ scale: 1.1 }}
               whileTap={{ scale: 0.95 }}
-              onClick={playNext}
+              onClick={() => playNext(true)}
               className="text-white/70 hover:text-white transition-colors"
             >
               <SkipForward className="w-6 h-6 fill-current" />

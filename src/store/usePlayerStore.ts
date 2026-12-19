@@ -1,4 +1,13 @@
 import { create } from "zustand";
+import {
+  buildBlockedTitleSet,
+  filterUniqueTitleTracks,
+  isTitleBlocked,
+  normalizeTitle,
+} from "../utils/trackNormalization";
+import { getDislikedSongs, markSongNotInterested } from "../lib/dislikedSongs";
+import { fetchAutoplayNextTracks, logUserEvent } from "../services/musicEngine";
+import { useLibraryStore } from "./useLibraryStore";
 
 export interface Song {
   title: string;
@@ -38,8 +47,9 @@ interface PlayerState {
   togglePlay: () => void;
   toggleShuffle: () => void;
   toggleRepeat: () => void;
-  playNext: () => void;
+  playNext: (isManualSkip?: boolean) => void;
   playPrevious: () => void;
+  hideAndSkipCurrent: () => Promise<void>;
   replenishQueueIfNeeded: () => Promise<void>;
 }
 
@@ -118,9 +128,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   addToQueue: (song) =>
     set((state) => {
-      const alreadyInQueue = state.queue.some(
-        (s) => s.videoId === song.videoId,
-      );
+      const blocked = buildBlockedTitleSet([
+        state.currentSong?.title,
+        ...state.queue.map((s) => s.title),
+      ]);
+      const alreadyInQueue =
+        state.queue.some((s) => s.videoId === song.videoId) ||
+        state.currentSong?.videoId === song.videoId ||
+        isTitleBlocked(song.title, blocked);
       if (alreadyInQueue) return state;
       return { queue: [...state.queue, song] };
     }),
@@ -160,17 +175,46 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (queue.length <= 3) {
       isGeneratingQueueLock = true;
       try {
-        const { getSmartRecommendations } = await import("../utils/smartRecommendations");
+        const userId = useLibraryStore.getState().user?.id;
+        const disliked = getDislikedSongs(userId);
+        const blockedTitles = buildBlockedTitleSet([
+          currentSong.title,
+          ...history.map((h) => h.title),
+          ...queue.map((q) => q.title),
+          ...disliked.map((d) => d.title),
+        ]);
+
         const existingIds = new Set<string>(queue.map((s) => s.videoId));
         if (currentSong.videoId) existingIds.add(currentSong.videoId);
+        disliked.forEach((d) => d.videoId && existingIds.add(d.videoId));
 
-        const recs = await getSmartRecommendations(currentSong, history, existingIds);
+        // 1. Try Edge Function get_autoplay_next first
+        let recs = await fetchAutoplayNextTracks({
+          currentTrack: { track: currentSong.title, artist: currentSong.artist },
+          excludeNormalizedTitles: Array.from(blockedTitles),
+          hiddenTrackKeys: disliked.map(
+            (d) => `${d.artist.toLowerCase()}::${normalizeTitle(d.title)}`
+          ),
+        });
+
+        // 2. Fallback to local smartRecommendations if needed
+        if (recs.length === 0) {
+          const { getSmartRecommendations } = await import("../utils/smartRecommendations");
+          recs = await getSmartRecommendations(currentSong, history, existingIds);
+        }
+
         if (recs.length > 0) {
           const freshState = get();
-          // Filter out anything added in meantime
+          const freshBlocked = buildBlockedTitleSet([
+            freshState.currentSong?.title,
+            ...freshState.history.map((h) => h.title),
+            ...freshState.queue.map((q) => q.title),
+            ...disliked.map((d) => d.title),
+          ]);
           const currentQueueIds = new Set<string>(freshState.queue.map((s) => s.videoId));
-          const newItems = recs.filter((s) => !currentQueueIds.has(s.videoId) && s.videoId !== freshState.currentSong?.videoId);
+          if (freshState.currentSong?.videoId) currentQueueIds.add(freshState.currentSong.videoId);
 
+          const newItems = filterUniqueTitleTracks(recs, freshBlocked, currentQueueIds);
           if (newItems.length > 0) {
             set({ queue: [...freshState.queue, ...newItems] });
           }
@@ -183,8 +227,31 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
   },
 
-  playNext: async () => {
-    const { queue, currentSong, history, isShuffle, repeatMode } = get();
+  hideAndSkipCurrent: async () => {
+    const { currentSong, queue } = get();
+    if (!currentSong) return;
+    const userId = useLibraryStore.getState().user?.id;
+    const hiddenNorm = normalizeTitle(currentSong.title);
+
+    await markSongNotInterested(currentSong, userId);
+    await logUserEvent(userId, "track_hidden", currentSong.title, currentSong.artist);
+
+    // Strip any same-title or same-ID items from queue before skipping
+    const cleanedQueue = queue.filter(
+      (s) => s.videoId !== currentSong.videoId && normalizeTitle(s.title) !== hiddenNorm
+    );
+    set({ queue: cleanedQueue });
+    await get().playNext(false);
+  },
+
+  playNext: async (isManualSkip = false) => {
+    const { queue, currentSong, history, isShuffle, repeatMode, currentTime } = get();
+
+    // Signal tracking: skip_early (-3) if user manually skips within first 8 seconds
+    if (isManualSkip && currentSong && currentTime < 8) {
+      const userId = useLibraryStore.getState().user?.id;
+      logUserEvent(userId, "skip_early", currentSong.title, currentSong.artist);
+    }
 
     if (repeatMode === "one" && currentSong) {
       set({ currentTime: 0, isPlaying: true });
@@ -193,7 +260,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     if (queue.length === 0) {
       if (repeatMode === "all" && history.length > 0) {
-        // Recycle history back into queue
         const fullList = [...history];
         if (currentSong) fullList.push(currentSong);
         const nextSong = fullList[0];
@@ -208,13 +274,37 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           isBuffering: true,
         });
       } else {
-        // Queue is completely empty: generate smart recommendations
+        // Queue is completely empty: fetch autoplay tracks with strict anti-same-title blocking
         try {
-          const { getSmartRecommendations } = await import("../utils/smartRecommendations");
-          const smartSongs = await getSmartRecommendations(currentSong, history);
-          if (smartSongs.length > 0) {
-            const nextSong = smartSongs[0];
-            const newQueue = smartSongs.slice(1);
+          const userId = useLibraryStore.getState().user?.id;
+          const disliked = getDislikedSongs(userId);
+          const blockedTitles = buildBlockedTitleSet([
+            currentSong?.title,
+            ...history.map((h) => h.title),
+            ...disliked.map((d) => d.title),
+          ]);
+          const avoidIds = new Set<string>(disliked.map((d) => d.videoId));
+          if (currentSong?.videoId) avoidIds.add(currentSong.videoId);
+
+          let smartSongs = currentSong
+            ? await fetchAutoplayNextTracks({
+                currentTrack: { track: currentSong.title, artist: currentSong.artist },
+                excludeNormalizedTitles: Array.from(blockedTitles),
+                hiddenTrackKeys: disliked.map(
+                  (d) => `${d.artist.toLowerCase()}::${normalizeTitle(d.title)}`
+                ),
+              })
+            : [];
+
+          if (smartSongs.length === 0) {
+            const { getSmartRecommendations } = await import("../utils/smartRecommendations");
+            smartSongs = await getSmartRecommendations(currentSong, history, avoidIds);
+          }
+
+          const uniqueNext = filterUniqueTitleTracks(smartSongs, blockedTitles, avoidIds);
+          if (uniqueNext.length > 0) {
+            const nextSong = uniqueNext[0];
+            const newQueue = uniqueNext.slice(1);
             const updatedHistory = currentSong ? [...history, currentSong] : history;
 
             set({

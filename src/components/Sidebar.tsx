@@ -1,6 +1,6 @@
 import React, { useState, lazy, Suspense } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
-import { Home, Search, Library, LogIn, LogOut, Plus, Music, Settings } from "lucide-react";
+import { Home, Search, Library, LogIn, LogOut, Plus, Music, Settings, SlidersHorizontal } from "lucide-react";
 import { motion } from "framer-motion";
 import { cn } from "../utils/cn";
 import { useAuth } from "../hooks/useAuth";
@@ -45,7 +45,8 @@ export const Sidebar: React.FC = () => {
       <nav className="flex flex-col gap-1">
         <NavItem to="/" icon={<Home className="w-[18px] h-[18px]" />} label="Home" />
         <NavItem to="/search" icon={<Search className="w-[18px] h-[18px]" />} label="Search" />
-        <NavItem to="/library" icon={<Library className="w-[18px] h-[18px]" />} label="Library" />
+        <NavItem to="/library" icon={<Library className="w-[18px] h-[18px]" />} label="Your Library" />
+        <NavItem to="/onboarding" icon={<SlidersHorizontal className="w-[18px] h-[18px]" />} label="Edit Artists" />
         <NavItem to="/settings" icon={<Settings className="w-[18px] h-[18px]" />} label="Settings" />
       </nav>
 

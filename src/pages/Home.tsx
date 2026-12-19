@@ -31,6 +31,13 @@ import {
   markSongNotInterested,
   syncDislikedSongsFromSupabase,
 } from "../lib/dislikedSongs";
+import {
+  fetchHomeMusicEngine,
+  fetchUserSeedArtists,
+  logUserEvent,
+  type HomeRecommendationsResponse,
+  type SeedArtist,
+} from "../services/musicEngine";
 import { getOptimizedImageUrl } from "../utils/imageOptimizer";
 
 const MOOD_QUERIES: Record<string, string> = {
@@ -141,6 +148,36 @@ export const Home: React.FC = () => {
     return () => window.removeEventListener(DISLIKED_CHANGED_EVENT, onDislikedChanged);
   }, [user?.id]);
 
+  // ── User Seed Artists & Music Engine Shelves (Last.fm + Deezer) ──
+  const { data: seedArtists = [] } = useQuery<SeedArtist[]>({
+    queryKey: ["user-seed-artists", user?.id || "guest"],
+    queryFn: () => fetchUserSeedArtists(user?.id),
+    staleTime: 10 * 60 * 1000,
+  });
+
+  const {
+    data: homeEngineData,
+    isLoading: engineLoading,
+  } = useQuery<HomeRecommendationsResponse>({
+    queryKey: [
+      "home-music-engine",
+      user?.id || "guest",
+      seedArtists.map((a) => a.artist_name).join(","),
+    ],
+    queryFn: async () => {
+      const hiddenKeys = getDislikedSongs(user?.id).map(
+        (d) => `${d.artist.toLowerCase()}::${d.title.toLowerCase()}`
+      );
+      return fetchHomeMusicEngine({
+        seedArtists: seedArtists.map((a) => a.artist_name),
+        likedTracks: likedList.slice(0, 8).map((s) => ({ track: s.title, artist: s.artist })),
+        hiddenTrackKeys: hiddenKeys,
+        recentTrackTitles: recentlyPlayed.slice(0, 20).map((s) => s.title),
+      });
+    },
+    staleTime: 15 * 60 * 1000,
+  });
+
   // ── Cached Popular Songs (React Query) ──
   const { data: popularSongs = [], isLoading: popularLoading } = useQuery<Song[]>({
     queryKey: ["popular-songs"],
@@ -236,6 +273,7 @@ export const Home: React.FC = () => {
   ) => {
     e.stopPropagation();
     await markSongNotInterested(song, user?.id);
+    await logUserEvent(user?.id, "track_hidden", song.title, song.artist);
     removeSongFromAiCache(song.videoId, user?.id, activeMood, activeGenre);
     queryClient.setQueryData<AiRecommendationResult>(aiQueryKey, (old) => {
       if (!old) return old;
@@ -244,6 +282,23 @@ export const Home: React.FC = () => {
         songs: old.songs.filter((s) => s.videoId !== song.videoId),
       };
     });
+    queryClient.setQueryData<HomeRecommendationsResponse>(
+      ["home-music-engine", user?.id || "guest", seedArtists.map((a) => a.artist_name).join(",")],
+      (old) => {
+        if (!old) return old;
+        return {
+          madeForYou: old.madeForYou.filter((s) => s.videoId !== song.videoId),
+          becauseYouLiked: old.becauseYouLiked.map((g) => ({
+            ...g,
+            tracks: g.tracks.filter((s) => s.videoId !== song.videoId),
+          })),
+          genreMixes: old.genreMixes.map((m) => ({
+            ...m,
+            tracks: m.tracks.filter((s) => s.videoId !== song.videoId),
+          })),
+        };
+      }
+    );
     setDislikedRevision((r) => r + 1);
     toast.success(`Excluded "${song.title}" from future recommendations`);
   };
@@ -471,6 +526,142 @@ export const Home: React.FC = () => {
           </div>
         </div>
       </motion.section>
+
+      {/* ── Quick-Pick Grid (Top 6 Seed Artists) ──────── */}
+      {seedArtists.length > 0 && (
+        <section>
+          <SectionHeader
+            icon={<Sparkles className="w-4 h-4" />}
+            title="Your Taste Seeds"
+            rightSlot={
+              <button
+                type="button"
+                onClick={() => navigate("/onboarding")}
+                className="text-xs font-semibold text-white/65 hover:text-white transition-colors cursor-pointer"
+              >
+                Edit Artists →
+              </button>
+            }
+          />
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            {seedArtists.slice(0, 6).map((artist) => (
+              <button
+                key={artist.artist_name}
+                type="button"
+                onClick={() => navigate(`/search?q=${encodeURIComponent(artist.artist_name)}`)}
+                className="group flex items-center gap-3 rounded-xl bg-[#181818]/90 hover:bg-white/10 border border-white/[0.07] overflow-hidden pr-3 text-left transition-all cursor-pointer"
+              >
+                <img
+                  src={
+                    getOptimizedImageUrl(artist.artist_image, "sm") ||
+                    `https://ui-avatars.com/api/?name=${encodeURIComponent(artist.artist_name)}&size=128&background=181818&color=1DB954&bold=true`
+                  }
+                  alt={artist.artist_name}
+                  className="w-14 h-14 object-cover flex-shrink-0 bg-[#121212]"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <span className="text-sm font-bold text-white truncate flex-1">
+                  {artist.artist_name}
+                </span>
+                <span className="w-8 h-8 rounded-full bg-[#1DB954] text-black flex items-center justify-center opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100 transition-all shadow-lg shrink-0">
+                  <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* ── Shelf 1: Made For You (Music Engine) ──────── */}
+      {(engineLoading || (homeEngineData?.madeForYou?.length || 0) > 0) && (
+        <section>
+          <SectionHeader
+            icon={<Sparkles className="w-4 h-4" />}
+            title="Made For You"
+          />
+          {engineLoading ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
+              <SkeletonLoader variant="card" count={5} />
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
+              {(homeEngineData?.madeForYou || []).slice(0, 10).map((song, i) => (
+                <motion.div
+                  key={song.videoId}
+                  custom={i}
+                  initial="hidden"
+                  animate="visible"
+                  variants={cardVariants}
+                >
+                  <GlassCard
+                    title={song.title}
+                    subtitle={song.artist}
+                    subtitleSecondary={song.reason}
+                    imageUrl={song.thumbnail}
+                    song={song}
+                    actionSlot={
+                      <button
+                        type="button"
+                        onClick={(e) => handleNotInterested(e, song)}
+                        title="Not interested"
+                        aria-label={`Not interested in ${song.title}`}
+                        className="p-2 rounded-full bg-black/60 backdrop-blur-sm text-white/70 hover:text-red-400 hover:bg-black/80 transition-colors shadow-lg"
+                      >
+                        <ThumbsDown className="w-4 h-4" />
+                      </button>
+                    }
+                    onClick={() =>
+                      handlePlaySong(song, (homeEngineData?.madeForYou || []).slice(i + 1))
+                    }
+                  />
+                </motion.div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ── Shelf 2 & 3: Because You Selected [Artist] ── */}
+      {(homeEngineData?.becauseYouLiked || []).map((shelf) => (
+        <section key={shelf.artist}>
+          <SectionHeader
+            icon={<Sparkles className="w-4 h-4" />}
+            title={`Because You Selected ${shelf.artist}`}
+          />
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
+            {shelf.tracks.slice(0, 10).map((song, i) => (
+              <motion.div
+                key={song.videoId}
+                custom={i}
+                initial="hidden"
+                animate="visible"
+                variants={cardVariants}
+              >
+                <GlassCard
+                  title={song.title}
+                  subtitle={song.artist}
+                  subtitleSecondary={song.reason}
+                  imageUrl={song.thumbnail}
+                  song={song}
+                  actionSlot={
+                    <button
+                      type="button"
+                      onClick={(e) => handleNotInterested(e, song)}
+                      title="Not interested"
+                      aria-label={`Not interested in ${song.title}`}
+                      className="p-2 rounded-full bg-black/60 backdrop-blur-sm text-white/70 hover:text-red-400 hover:bg-black/80 transition-colors shadow-lg"
+                    >
+                      <ThumbsDown className="w-4 h-4" />
+                    </button>
+                  }
+                  onClick={() => handlePlaySong(song, shelf.tracks.slice(i + 1))}
+                />
+              </motion.div>
+            ))}
+          </div>
+        </section>
+      ))}
 
       {/* ── AI Personalized Suggestions ────────────────── */}
       <section>

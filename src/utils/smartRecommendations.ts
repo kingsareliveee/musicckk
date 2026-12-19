@@ -20,6 +20,7 @@ import { searchSongs, getPopularSongs, getAlbumSongs } from "../lib/jiosaavn";
 import type { Song } from "../store/usePlayerStore";
 import { getDislikedSongs, isSongDisliked } from "../lib/dislikedSongs";
 import { useLibraryStore } from "../store/useLibraryStore";
+import { buildBlockedTitleSet, normalizeTitle } from "./trackNormalization";
 
 export interface SoundProfile {
   language: string;
@@ -388,12 +389,20 @@ function interleaveWithDiversity(scoredSongs: Array<{ song: Song; score: number 
   return result;
 }
 
-function dedupAndClean(songs: Song[], avoidIds: Set<string>): Song[] {
+function dedupAndClean(
+  songs: Song[],
+  avoidIds: Set<string>,
+  blockedNormalizedTitles: Set<string> = new Set()
+): Song[] {
   const seen = new Set<string>(avoidIds);
+  const seenTitles = new Set<string>(blockedNormalizedTitles);
   return songs
     .filter((s) => {
       if (!s.videoId || seen.has(s.videoId)) return false;
+      const normTitle = normalizeTitle(s.title);
+      if (!normTitle || seenTitles.has(normTitle)) return false;
       seen.add(s.videoId);
+      seenTitles.add(normTitle);
       return true;
     })
     .map((s) => ({
@@ -494,8 +503,15 @@ export async function getSmartRecommendations(
       ...popularSongs,
     ].filter((s) => !isSongDisliked(s, disliked));
 
-    // Clean and remove duplicates against current song, history, and disliked
-    const uniquePool = dedupAndClean(allCandidates, avoidIds);
+    const blockedTitles = buildBlockedTitleSet([
+      currentSong?.title,
+      ...history.slice(0, 20).map((s) => s.title),
+      ...(libraryState.recentlyPlayed || []).slice(0, 20).map((s) => s.title),
+      ...disliked.map((d) => d.title),
+    ]);
+
+    // Clean and remove duplicates against current song, history, and disliked (including cross-artist same title)
+    const uniquePool = dedupAndClean(allCandidates, avoidIds, blockedTitles);
 
     // Score all candidates based on context + recency weighting
     const scoredList = uniquePool.map((song) => ({
@@ -510,7 +526,8 @@ export async function getSmartRecommendations(
     if (result.length === 0 && popularSongs.length > 0) {
       return dedupAndClean(
         popularSongs.filter((s) => !isSongDisliked(s, disliked)),
-        avoidIds
+        avoidIds,
+        blockedTitles
       ).slice(0, 20);
     }
 
@@ -551,9 +568,10 @@ export async function getRelatedSongs(song: Song, limit = 12): Promise<Song[]> {
         score: scoreSong(s, song, primaryProfile, userTopArtists, new Map(), new Set()),
       }));
 
+    const blockedTitles = buildBlockedTitleSet([song.title, ...disliked.map((d) => d.title)]);
     const interleaved = interleaveWithDiversity(scored, 2);
 
-    return dedupAndClean(interleaved, avoidIds).slice(0, limit);
+    return dedupAndClean(interleaved, avoidIds, blockedTitles).slice(0, limit);
   } catch (err) {
     console.error("[getRelatedSongs] Error:", err);
     return [];

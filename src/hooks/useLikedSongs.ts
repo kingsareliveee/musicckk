@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { useLibraryStore } from '../store/useLibraryStore';
 import type { Song } from '../store/usePlayerStore';
+import { logUserEvent } from '../services/musicEngine';
 import toast from 'react-hot-toast';
 
 /** Convert "m:ss" or "h:mm:ss" duration string to total seconds (int). */
@@ -103,6 +104,7 @@ export const useLikedSongs = () => {
           });
           
         if (error) throw error;
+        logUserEvent(user.id, 'track_liked', song.title, song.artist);
         toast.success('Added to Liked Songs');
       }
     } catch (err: any) {

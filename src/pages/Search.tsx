@@ -482,19 +482,15 @@ export const Search: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-8 pb-12 relative min-h-[70vh]">
-      {/* ── SEARCH INPUT CONTAINER (Top Navigation) ────────────────── */}
+      {/* ── SEARCH INPUT CONTAINER (Cylinder Pill — no black box) ────── */}
       <div
         ref={searchContainerRef}
-        className={`${
-          isMobile
-            ? "sticky top-0 pt-2 pb-4 bg-[#000000] z-50 border-b border-white/5"
-            : "relative w-full max-w-xl mx-auto z-[100]"
-        }`}
+        className="w-full max-w-xl mx-auto relative z-30"
       >
         <div className="relative">
           <SearchIcon
             className="absolute left-4.5 top-1/2 -translate-y-1/2 w-4 h-4 pointer-events-none"
-            style={{ color: "rgba(255,255,255,0.40)" }}
+            style={{ color: "rgba(255,255,255,0.50)" }}
           />
           <input
             ref={inputRef}
@@ -507,12 +503,15 @@ export const Search: React.FC = () => {
             autoComplete="off"
             className="w-full pl-12 pr-12 py-3 md:py-3.5 text-white text-sm rounded-full outline-none transition-all duration-300"
             style={{
-              background: "rgba(255,255,255,0.05)",
-              backdropFilter: "blur(12px)",
+              background: "rgba(255,255,255,0.08)",
+              backdropFilter: "blur(20px)",
+              WebkitBackdropFilter: "blur(20px)",
               border: isFocused
-                ? "1px solid rgba(255,255,255,0.2)"
-                : "1px solid rgba(255,255,255,0.08)",
-              boxShadow: isFocused ? "0 0 20px rgba(255,255,255,0.05)" : "none",
+                ? "1px solid rgba(var(--accent-rgb), 0.55)"
+                : "1px solid rgba(255,255,255,0.14)",
+              boxShadow: isFocused
+                ? "0 0 24px rgba(var(--accent-rgb), 0.16), 0 8px 28px rgba(0,0,0,0.35)"
+                : "0 8px 24px rgba(0,0,0,0.28)",
               caretColor: "var(--accent)",
             }}
           />

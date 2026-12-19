@@ -133,7 +133,13 @@ export const SongContextMenu: React.FC<SongContextMenuProps> = ({
         toast.error("No audio stream available for offline save");
         return;
       }
-      const res = await cacheTrackOffline(song.videoId, url, true);
+      const res = await cacheTrackOffline(song.videoId, url, true, {
+        title: song.title,
+        artist: song.artist,
+        thumbnail: song.thumbnail,
+        duration: song.duration,
+        quality: downloadQuality,
+      });
       if (res.saved) {
         setIsSavedOffline(true);
         toast.success(`Saved "${song.title}" (${downloadQuality}) for offline`);

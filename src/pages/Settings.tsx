@@ -268,6 +268,7 @@ export const Settings: React.FC = () => {
         if (
           key.includes("cache") ||
           key.includes("jiosaavn") ||
+          key.startsWith("musick-offline-tracks") ||
           key.startsWith("musick_lrc_") ||
           key.startsWith("musick_trans_") ||
           key.startsWith("musick_popular_")

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useLibraryStore } from "../store/useLibraryStore";
 import { useSettingsStore } from "../store/useSettingsStore";
 import type { Song } from "../store/usePlayerStore";
@@ -23,13 +23,19 @@ function saveRecentlyPlayed(songs: Song[]): void {
       RECENTLY_PLAYED_KEY,
       JSON.stringify(songs.slice(0, MAX_RECENT))
     );
-  } catch {}
+  } catch {
+    /* ignore */
+  }
 }
 
 export const useRecentlyPlayed = () => {
-  const { recentlyPlayed, setRecentlyPlayed, addRecentlyPlayed } =
-    useLibraryStore();
-  const lastLoggedRef = useRef<string | null>(null);
+  const {
+    recentlyPlayed,
+    setRecentlyPlayed,
+    addRecentlyPlayed,
+    removeRecentlyPlayed,
+    clearRecentlyPlayed,
+  } = useLibraryStore();
 
   useEffect(() => {
     const existing = useLibraryStore.getState().recentlyPlayed;
@@ -37,7 +43,6 @@ export const useRecentlyPlayed = () => {
       const stored = loadRecentlyPlayed();
       if (stored.length > 0) {
         setRecentlyPlayed(stored);
-        lastLoggedRef.current = stored[0]?.videoId || null;
       }
     }
   }, [setRecentlyPlayed]);
@@ -45,20 +50,20 @@ export const useRecentlyPlayed = () => {
   const logPlay = async (song: Song) => {
     if (!song) return;
     if (!useSettingsStore.getState().recentlyPlayed) return;
-    const vid = song.videoId || (song as any).id;
+    const vid = song.videoId || (song as unknown as { id?: string }).id;
     if (!vid) return;
-    if (lastLoggedRef.current === vid) return;
 
-    const songWithId = {
+    const currentHead = useLibraryStore.getState().recentlyPlayed[0];
+    if (currentHead && currentHead.videoId === vid) return;
+
+    const songWithId: Song = {
       ...song,
       videoId: vid,
       provider: song.provider || "jiosaavn",
       providerSongId: vid,
-    } as Song;
+    };
 
     addRecentlyPlayed(songWithId);
-    lastLoggedRef.current = vid;
-
     saveRecentlyPlayed(useLibraryStore.getState().recentlyPlayed);
 
     // Track top tracks locally
@@ -67,7 +72,7 @@ export const useRecentlyPlayed = () => {
         localStorage.getItem("musick-top-tracks") || "[]"
       );
       const idx = topTracks.findIndex(
-        (t: any) => t.video_id === vid || t.id === vid
+        (t: { video_id?: string; id?: string }) => t.video_id === vid || t.id === vid
       );
       if (idx !== -1) {
         topTracks[idx].play_count += 1;
@@ -83,8 +88,25 @@ export const useRecentlyPlayed = () => {
         });
       }
       localStorage.setItem("musick-top-tracks", JSON.stringify(topTracks));
-    } catch {}
+    } catch {
+      /* ignore */
+    }
   };
 
-  return { recentlyPlayed, logPlay };
+  const removeFromRecentlyPlayed = (videoId: string) => {
+    removeRecentlyPlayed(videoId);
+    saveRecentlyPlayed(useLibraryStore.getState().recentlyPlayed);
+  };
+
+  const clearAllRecentlyPlayed = () => {
+    clearRecentlyPlayed();
+    saveRecentlyPlayed([]);
+  };
+
+  return {
+    recentlyPlayed,
+    logPlay,
+    removeFromRecentlyPlayed,
+    clearAllRecentlyPlayed,
+  };
 };

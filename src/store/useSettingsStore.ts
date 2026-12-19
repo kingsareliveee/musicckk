@@ -64,6 +64,45 @@ interface SettingsActions {
 
 const SETTINGS_STORAGE_KEY = "musick-settings-v1";
 export const OFFLINE_CACHE_NAME = "musick-offline-audio-v1";
+const OFFLINE_TRACKS_META_KEY = "musick-offline-tracks-v1";
+
+export interface OfflineTrackMeta {
+  videoId: string;
+  title: string;
+  artist: string;
+  thumbnail: string;
+  duration: string;
+  quality?: string;
+  savedAt: string;
+}
+
+export function getOfflineTracks(): OfflineTrackMeta[] {
+  try {
+    const raw = localStorage.getItem(OFFLINE_TRACKS_META_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function removeOfflineTrack(videoId: string): Promise<void> {
+  try {
+    const next = getOfflineTracks().filter((t) => t.videoId !== videoId);
+    localStorage.setItem(OFFLINE_TRACKS_META_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+  if ("caches" in window) {
+    try {
+      const cache = await caches.open(OFFLINE_CACHE_NAME);
+      await cache.delete(new Request(`https://offline.musick.local/audio/${encodeURIComponent(videoId)}`));
+    } catch {
+      /* ignore */
+    }
+  }
+}
 
 const DEFAULT_SETTINGS: AppSettingsState = {
   autoplay: true,
@@ -329,24 +368,50 @@ export function formatBytes(bytes: number): string {
 export async function cacheTrackOffline(
   videoId: string,
   streamUrl: string,
-  respectWifiOnly = true
+  respectWifiOnly = true,
+  meta?: { title: string; artist: string; thumbnail: string; duration: string; quality?: string }
 ): Promise<{ saved: boolean; reason?: string }> {
   if (!streamUrl || !("caches" in window)) {
     return { saved: false, reason: "Offline cache unsupported" };
   }
-  const { wifiOnly } = useSettingsStore.getState();
+  const { wifiOnly, downloadQuality } = useSettingsStore.getState();
   if (respectWifiOnly && wifiOnly && isOnCellularNetwork()) {
     return { saved: false, reason: "Wi-Fi Only Downloads is enabled" };
   }
+  const saveMeta = () => {
+    if (!meta) return;
+    try {
+      const existing = getOfflineTracks().filter((t) => t.videoId !== videoId);
+      const next: OfflineTrackMeta[] = [
+        {
+          videoId,
+          title: meta.title,
+          artist: meta.artist,
+          thumbnail: meta.thumbnail,
+          duration: meta.duration,
+          quality: meta.quality || downloadQuality,
+          savedAt: new Date().toISOString(),
+        },
+        ...existing,
+      ];
+      localStorage.setItem(OFFLINE_TRACKS_META_KEY, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+  };
   try {
     const cache = await caches.open(OFFLINE_CACHE_NAME);
     const cacheKey = new Request(`https://offline.musick.local/audio/${encodeURIComponent(videoId)}`);
     const existing = await cache.match(cacheKey);
-    if (existing) return { saved: true };
+    if (existing) {
+      saveMeta();
+      return { saved: true };
+    }
 
     const res = await fetch(streamUrl);
     if (!res.ok) return { saved: false, reason: "Download failed" };
     await cache.put(cacheKey, res);
+    saveMeta();
     return { saved: true };
   } catch {
     return { saved: false, reason: "Network or CORS blocked offline save" };

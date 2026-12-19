@@ -217,53 +217,150 @@ const CURATED_GENRE_ARTISTS: Record<string, SeedArtist[]> = {
   ],
 };
 
-function getArtistAvatarFallback(name: string): string {
+const ARTIST_IMG_CACHE_KEY = "musick-artist-img-cache-v2";
+
+function isUsableArtistImage(url?: string): boolean {
+  if (!url) return false;
+  const lower = url.toLowerCase();
+  if (
+    lower.includes("artist-default") ||
+    lower.includes("_i/3.0/") ||
+    lower.includes("ui-avatars.com")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function loadArtistImageCache(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(ARTIST_IMG_CACHE_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveArtistImageCache(name: string, url: string): void {
+  if (!isUsableArtistImage(url)) return;
+  try {
+    const cache = loadArtistImageCache();
+    cache[name.toLowerCase()] = url;
+    localStorage.setItem(ARTIST_IMG_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    /* ignore */
+  }
+}
+
+async function fetchWikipediaArtistImage(artistName: string): Promise<string> {
+  try {
+    const clean = artistName.replace(/\s+/g, "_");
+    const res = await fetch(
+      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(clean)}`
+    );
+    if (!res.ok) return "";
+    const data = await res.json();
+    const src = data?.thumbnail?.source || "";
+    return isUsableArtistImage(src) ? src : "";
+  } catch {
+    return "";
+  }
+}
+
+async function resolveSingleArtistImage(artistName: string): Promise<string> {
+  const cached = loadArtistImageCache()[artistName.toLowerCase()];
+  if (isUsableArtistImage(cached)) return cached;
+
+  try {
+    const found = await jioSearchArtists(artistName, 5);
+    const qLower = artistName.trim().toLowerCase();
+    const exactMatch = found.find(
+      (a) => a.name.trim().toLowerCase() === qLower && isUsableArtistImage(a.thumbnail)
+    );
+    const anyValid = exactMatch || found.find((a) => isUsableArtistImage(a.thumbnail));
+    if (anyValid?.thumbnail) {
+      saveArtistImageCache(artistName, anyValid.thumbnail);
+      return anyValid.thumbnail;
+    }
+  } catch {
+    /* fallback to Wikipedia */
+  }
+
+  const wikiImg = await fetchWikipediaArtistImage(artistName);
+  if (wikiImg) {
+    saveArtistImageCache(artistName, wikiImg);
+    return wikiImg;
+  }
+
+  return "";
+}
+
+export function getArtistAvatarFallback(name: string): string {
   return `https://ui-avatars.com/api/?name=${encodeURIComponent(
     name
   )}&size=256&background=181818&color=1DB954&bold=true`;
+}
+
+export function getInstantArtistsByGenre(genre: string): SeedArtist[] {
+  const base = CURATED_GENRE_ARTISTS[genre] || CURATED_GENRE_ARTISTS.All;
+  const cache = loadArtistImageCache();
+  return base.map((item) => {
+    const cached = cache[item.artist_name.toLowerCase()];
+    const resolved =
+      (isUsableArtistImage(item.artist_image) && item.artist_image) ||
+      (isUsableArtistImage(cached) && cached) ||
+      getArtistAvatarFallback(item.artist_name);
+    return {
+      artist_name: item.artist_name,
+      artist_image: resolved,
+    };
+  });
+}
+
+export async function hydrateMissingArtistImages(
+  artists: SeedArtist[],
+  onUpdate: (artistName: string, imageUrl: string) => void
+): Promise<void> {
+  const missing = artists.filter((a) => !isUsableArtistImage(a.artist_image));
+  await Promise.allSettled(
+    missing.map(async (item) => {
+      const url = await resolveSingleArtistImage(item.artist_name);
+      if (url) onUpdate(item.artist_name, url);
+    })
+  );
 }
 
 export async function searchOnboardingArtists(query: string): Promise<SeedArtist[]> {
   try {
     const jio = await jioSearchArtists(query, 12);
     if (jio.length > 0) {
-      return jio.map((a) => ({
-        artist_name: a.name,
-        artist_image: a.thumbnail || getArtistAvatarFallback(a.name),
-      }));
+      return jio.map((a) => {
+        const usable = isUsableArtistImage(a.thumbnail) ? a.thumbnail : "";
+        if (usable) saveArtistImageCache(a.name, usable);
+        return {
+          artist_name: a.name,
+          artist_image: usable || getArtistAvatarFallback(a.name),
+        };
+      });
     }
   } catch {}
 
   const qLower = query.toLowerCase();
+  const cache = loadArtistImageCache();
   return Object.values(CURATED_GENRE_ARTISTS)
     .flat()
     .filter((a, i, arr) => arr.findIndex((x) => x.artist_name === a.artist_name) === i)
     .filter((a) => a.artist_name.toLowerCase().includes(qLower))
     .map((a) => ({
       artist_name: a.artist_name,
-      artist_image: a.artist_image || getArtistAvatarFallback(a.artist_name),
+      artist_image:
+        (isUsableArtistImage(a.artist_image) && a.artist_image) ||
+        cache[a.artist_name.toLowerCase()] ||
+        getArtistAvatarFallback(a.artist_name),
     }));
 }
 
 export async function fetchArtistsByGenre(genre: string): Promise<SeedArtist[]> {
-  const base = CURATED_GENRE_ARTISTS[genre] || CURATED_GENRE_ARTISTS.All;
-  return Promise.all(
-    base.map(async (item) => {
-      if (item.artist_image) return item;
-      try {
-        const found = await jioSearchArtists(item.artist_name, 1);
-        return {
-          artist_name: item.artist_name,
-          artist_image: found[0]?.thumbnail || getArtistAvatarFallback(item.artist_name),
-        };
-      } catch {
-        return {
-          artist_name: item.artist_name,
-          artist_image: getArtistAvatarFallback(item.artist_name),
-        };
-      }
-    })
-  );
+  return getInstantArtistsByGenre(genre);
 }
 
 export async function fetchSimilarArtists(artistName: string): Promise<SeedArtist[]> {
@@ -276,15 +373,11 @@ export async function fetchSimilarArtists(artistName: string): Promise<SeedArtis
 
   return Promise.all(
     relatedNames.map(async (name) => {
-      try {
-        const found = await jioSearchArtists(name, 1);
-        return {
-          artist_name: name,
-          artist_image: found[0]?.thumbnail || getArtistAvatarFallback(name),
-        };
-      } catch {
-        return { artist_name: name, artist_image: getArtistAvatarFallback(name) };
-      }
+      const url = await resolveSingleArtistImage(name);
+      return {
+        artist_name: name,
+        artist_image: url || getArtistAvatarFallback(name),
+      };
     })
   );
 }

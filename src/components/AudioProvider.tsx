@@ -449,7 +449,13 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
               getSongById(song.videoId, dlQuality)
                 .then((dlSong) => {
                   const targetUrl = dlSong?.streamUrl || streamUrl!;
-                  return cacheTrackOffline(song.videoId, targetUrl, true);
+                  return cacheTrackOffline(song.videoId, targetUrl, true, {
+                    title: song.title,
+                    artist: song.artist,
+                    thumbnail: song.thumbnail,
+                    duration: song.duration,
+                    quality: dlQuality,
+                  });
                 })
                 .catch(() => {});
             }

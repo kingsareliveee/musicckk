@@ -6,16 +6,15 @@ import toast from "react-hot-toast";
 import { Sidebar } from "../components/Sidebar";
 import { BottomPlayer } from "../components/BottomPlayer";
 import { BottomNavBar } from "../components/BottomNavBar";
-import { MobileProfile } from "../components/MobileProfile";
 import { BrandLogo } from "../components/BrandLogo";
 import { UserAvatar } from "../components/UserAvatar";
 import { useAuth } from "../hooks/useAuth";
 import { useSettingsStore } from "../store/useSettingsStore";
 import { usePlayerStore } from "../store/usePlayerStore";
 
-const ImportPlaylistModal = lazy(() =>
-  import("../components/ImportPlaylistModal").then((m) => ({
-    default: m.ImportPlaylistModal,
+const DownloadsHubModal = lazy(() =>
+  import("../components/DownloadsHubModal").then((m) => ({
+    default: m.DownloadsHubModal,
   }))
 );
 
@@ -27,7 +26,8 @@ export const MainLayout: React.FC = () => {
 
   const isSongDetailPage = location.pathname.startsWith("/song/");
   const [refreshing, setRefreshing] = useState(false);
-  const [showImportModal, setShowImportModal] = useState(false);
+  const [showDownloadsModal, setShowDownloadsModal] = useState(false);
+  const [downloadsInitialTab, setDownloadsInitialTab] = useState<"offline" | "import">("offline");
 
   const displayName = user?.user_metadata?.full_name || "Listener";
   const avatarId = user?.user_metadata?.avatar_id;
@@ -106,9 +106,13 @@ export const MainLayout: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowImportModal(true)}
-              aria-label="Import Playlist"
-              className="p-2 rounded-full bg-white/5 hover:bg-white/10 text-white/75"
+              onClick={() => {
+                setDownloadsInitialTab("offline");
+                setShowDownloadsModal(true);
+              }}
+              aria-label="Downloads & Import"
+              title="Downloads & Import"
+              className="p-2 rounded-full bg-white/5 hover:bg-white/10 text-white/80 cursor-pointer"
             >
               <Download className="w-4 h-4" />
             </button>
@@ -116,13 +120,13 @@ export const MainLayout: React.FC = () => {
               type="button"
               onClick={handleRefreshRecommendations}
               aria-label="Refresh Recommendations"
-              className="p-2 rounded-full bg-white/5 hover:bg-white/10 text-white/75"
+              title="Refresh"
+              className="p-2 rounded-full bg-white/5 hover:bg-white/10 text-white/80 cursor-pointer"
             >
               <RefreshCw
                 className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`}
               />
             </button>
-            <MobileProfile />
           </div>
         </div>
 
@@ -139,11 +143,14 @@ export const MainLayout: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setShowImportModal(true)}
+              onClick={() => {
+                setDownloadsInitialTab("offline");
+                setShowDownloadsModal(true);
+              }}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#181818] hover:bg-white/10 text-white/85 border border-white/10 transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 text-[#1DB954]" />
-              Import Playlist
+              Downloads &amp; Import
             </button>
             <button
               type="button"
@@ -193,7 +200,7 @@ export const MainLayout: React.FC = () => {
 
         {/* Floating Bottom Player */}
         {!isSongDetailPage && (
-          <div className="fixed bottom-[72px] md:bottom-5 left-3 right-3 md:left-[296px] md:right-5 z-[60] pointer-events-none">
+          <div className="fixed bottom-[calc(max(12px,env(safe-area-inset-bottom,12px))+70px)] md:bottom-5 left-3 right-3 md:left-[296px] md:right-5 z-[60] pointer-events-none">
             <div className="pointer-events-auto">
               <BottomPlayer />
             </div>
@@ -201,14 +208,20 @@ export const MainLayout: React.FC = () => {
         )}
       </main>
 
-      {/* Mobile Bottom Navigation */}
-      <BottomNavBar />
+      {/* Mobile Instagram-style Floating Capsule Bottom Navigation */}
+      <BottomNavBar
+        onOpenDownloads={() => {
+          setDownloadsInitialTab("offline");
+          setShowDownloadsModal(true);
+        }}
+      />
 
-      {showImportModal && (
+      {showDownloadsModal && (
         <Suspense fallback={null}>
-          <ImportPlaylistModal
-            isOpen={showImportModal}
-            onClose={() => setShowImportModal(false)}
+          <DownloadsHubModal
+            isOpen={showDownloadsModal}
+            initialTab={downloadsInitialTab}
+            onClose={() => setShowDownloadsModal(false)}
           />
         </Suspense>
       )}

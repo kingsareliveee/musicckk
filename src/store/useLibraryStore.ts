@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { Song } from "./usePlayerStore";
 import type { LocalProfile } from "../lib/localProfile";
+import { makeTrackKey } from "../utils/trackNormalization";
 
 export interface LocalUser {
   id: string;
@@ -58,6 +59,8 @@ export interface LibraryState {
 
   setRecentlyPlayed: (songs: Song[]) => void;
   addRecentlyPlayed: (song: Song) => void;
+  removeRecentlyPlayed: (videoId: string) => void;
+  clearRecentlyPlayed: () => void;
 
   clearStore: () => void;
 }
@@ -106,12 +109,16 @@ export const useLibraryStore = create<LibraryState>((set) => ({
   setRecentlyPlayed: (recentlyPlayed) =>
     set(() => {
       const key = (s: any) => s.videoId || s.id;
-      const seen = new Set<string>();
+      const seenIds = new Set<string>();
+      const seenTracks = new Set<string>();
       const filtered: typeof recentlyPlayed = [];
       for (const s of recentlyPlayed) {
         const k = key(s as any);
-        if (seen.has(k)) continue;
-        seen.add(k);
+        if (!k || seenIds.has(k)) continue;
+        const tk = s?.title ? makeTrackKey(s.artist || "", s.title) : "";
+        if (tk && seenTracks.has(tk)) continue;
+        seenIds.add(k);
+        if (tk) seenTracks.add(tk);
         filtered.push(s);
         if (filtered.length >= 50) break;
       }
@@ -124,15 +131,27 @@ export const useLibraryStore = create<LibraryState>((set) => ({
       const key = (s: any) => (s && typeof s === "object" ? s.videoId || s.id : null);
       const songKey = key(song);
       if (!songKey) return state;
+      const trackKey = song.title ? makeTrackKey(song.artist || "", song.title) : "";
 
       const first = state.recentlyPlayed[0];
       if (first && key(first) === songKey) {
         return state;
       }
-      const filtered = state.recentlyPlayed.filter((s) => key(s) !== songKey);
+      const filtered = state.recentlyPlayed.filter(
+        (s) => key(s) !== songKey && (!trackKey || makeTrackKey(s.artist || "", s.title || "") !== trackKey)
+      );
       const newList = [song, ...filtered].slice(0, 50);
       return { recentlyPlayed: newList };
     }),
+
+  removeRecentlyPlayed: (videoId) =>
+    set((state) => ({
+      recentlyPlayed: state.recentlyPlayed.filter(
+        (s) => (s.videoId || (s as any).id) !== videoId
+      ),
+    })),
+
+  clearRecentlyPlayed: () => set({ recentlyPlayed: [] }),
 
   clearStore: () =>
     set({

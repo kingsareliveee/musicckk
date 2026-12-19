@@ -24,6 +24,7 @@ import {
   Plus,
   Download,
   Share2,
+  X,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { searchSongs } from "../lib/jiosaavn";
@@ -135,7 +136,8 @@ export const Home: React.FC = () => {
   const useHistoryPref = useSettingsStore((s) => s.useHistory);
   const preferSimilar = useSettingsStore((s) => s.preferSimilar);
   const avoidRecent = useSettingsStore((s) => s.avoidRecent);
-  const { recentlyPlayed } = useRecentlyPlayed();
+  const { recentlyPlayed, removeFromRecentlyPlayed, clearAllRecentlyPlayed } =
+    useRecentlyPlayed();
   const { likedSongs } = useLikedSongs();
   const { playlists, getShareCode } = usePlaylists();
   const { setCurrentSong, setQueue, togglePlay, currentSong, isPlaying } =
@@ -209,6 +211,11 @@ export const Home: React.FC = () => {
     [dislikedRevision]
   );
 
+  const visibleRecentlyPlayed = useMemo(
+    () => recentlyPlayed.filter((s) => !isSongDisliked(s, disliked)),
+    [recentlyPlayed, disliked]
+  );
+
   const madeForYouSongs = useMemo(
     () =>
       (homeEngineData?.madeForYou || []).filter(
@@ -280,7 +287,7 @@ export const Home: React.FC = () => {
 
   const spotlightSong =
     currentSong ||
-    recentlyPlayed[0] ||
+    visibleRecentlyPlayed[0] ||
     madeForYouSongs[0] ||
     likedList[0] ||
     null;
@@ -483,29 +490,56 @@ export const Home: React.FC = () => {
       </motion.section>
 
       {/* ── Continue Listening ────────────────────────── */}
-      {showRecentlyPlayed && recentlyPlayed.length > 0 && (
+      {showRecentlyPlayed && visibleRecentlyPlayed.length > 0 && (
         <section>
           <SectionHeader
             icon={<Clock className="w-4 h-4" />}
             title="Continue Listening"
+            rightSlot={
+              <button
+                type="button"
+                onClick={() => {
+                  clearAllRecentlyPlayed();
+                  toast.success("Cleared Continue Listening");
+                }}
+                className="text-xs font-semibold text-white/50 hover:text-white transition-colors cursor-pointer"
+              >
+                Clear all
+              </button>
+            }
           />
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-            {recentlyPlayed.slice(0, 6).map((song, i) => (
+            {visibleRecentlyPlayed.slice(0, 6).map((song, i) => (
               <motion.div
                 key={song.videoId}
                 custom={i}
                 initial="hidden"
                 animate="visible"
                 variants={cardVariants}
-                className="rounded-xl bg-[#181818]/75 border border-white/[0.05]"
+                className="relative group/recent rounded-xl bg-[#181818]/75 border border-white/[0.05] flex items-center"
               >
-                <CompactTrackRow
-                  song={song}
-                  index={i}
-                  onClick={() =>
-                    handlePlaySong(song, recentlyPlayed.slice(i + 1))
-                  }
-                />
+                <div className="flex-1 min-w-0">
+                  <CompactTrackRow
+                    song={song}
+                    index={i}
+                    onClick={() =>
+                      handlePlaySong(song, visibleRecentlyPlayed.slice(i + 1))
+                    }
+                  />
+                </div>
+                <button
+                  type="button"
+                  aria-label={`Remove ${song.title} from Continue Listening`}
+                  title="Remove from Continue Listening"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    removeFromRecentlyPlayed(song.videoId);
+                    toast.success("Removed from Continue Listening");
+                  }}
+                  className="mr-2 p-1.5 rounded-full text-white/35 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </motion.div>
             ))}
           </div>

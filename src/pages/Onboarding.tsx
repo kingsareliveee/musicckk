@@ -8,7 +8,8 @@ import { ANIMATED_AVATAR_PRESETS, DEFAULT_AVATAR_ID } from "../lib/animatedAvata
 import { BrandLogo } from "../components/BrandLogo";
 import { UserAvatar } from "../components/UserAvatar";
 import {
-  fetchArtistsByGenre,
+  getInstantArtistsByGenre,
+  hydrateMissingArtistImages,
   fetchSimilarArtists,
   getLocalSeedArtists,
   saveUserSeedArtists,
@@ -46,37 +47,52 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
   const [avatarId, setAvatarId] = useState<string>(existingProfile?.avatarId || DEFAULT_AVATAR_ID);
   const [customAvatarUrl, setCustomAvatarUrl] = useState<string | undefined>(existingProfile?.customAvatarUrl);
 
-  const [artists, setArtists] = useState<SeedArtist[]>([]);
+  const [artists, setArtists] = useState<SeedArtist[]>(() =>
+    getInstantArtistsByGenre("All")
+  );
   const [selected, setSelected] = useState<SeedArtist[]>(() => getLocalSeedArtists());
   const [activeGenre, setActiveGenre] = useState<string>("All");
   const [query, setQuery] = useState<string>("");
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
   const [expandingArtist, setExpandingArtist] = useState<string | null>(null);
 
   const debounceRef = useRef<number | null>(null);
 
-  // Fetch artists on genre change when search query is empty
+  const buildGenreArtistList = (genre: string, currentSelected: SeedArtist[]): SeedArtist[] => {
+    const instantList = getInstantArtistsByGenre(genre);
+    const merged = [...instantList];
+    currentSelected.forEach((s) => {
+      if (!merged.some((m) => m.artist_name.toLowerCase() === s.artist_name.toLowerCase())) {
+        merged.unshift(s);
+      }
+    });
+    return merged;
+  };
+
+  // Non-blocking progressive artist photo hydration on genre/step entry
   useEffect(() => {
     if (step !== "artists" || query.trim()) return;
     let active = true;
-    setLoading(true);
-    fetchArtistsByGenre(activeGenre)
-      .then((list) => {
-        if (!active) return;
-        setArtists(() => {
-          const merged = [...list];
-          selected.forEach((s) => {
-            if (!merged.some((m) => m.artist_name.toLowerCase() === s.artist_name.toLowerCase())) {
-              merged.unshift(s);
-            }
-          });
-          return merged;
-        });
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    const currentList = buildGenreArtistList(activeGenre, selected);
+
+    hydrateMissingArtistImages(currentList, (name, url) => {
+      if (!active) return;
+      setArtists((prev) =>
+        prev.map((a) =>
+          a.artist_name.toLowerCase() === name.toLowerCase()
+            ? { ...a, artist_image: url }
+            : a
+        )
+      );
+      setSelected((prev) =>
+        prev.map((s) =>
+          s.artist_name.toLowerCase() === name.toLowerCase() && !s.artist_image
+            ? { ...s, artist_image: url }
+            : s
+        )
+      );
+    });
 
     return () => {
       active = false;
@@ -84,22 +100,31 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeGenre, step]);
 
-  // 300ms debounced artist search
+  // 250ms debounced artist search
   useEffect(() => {
     if (step !== "artists") return;
     const trimmed = query.trim();
     if (!trimmed) return;
 
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
-    setLoading(true);
     debounceRef.current = window.setTimeout(async () => {
+      setLoading(true);
       try {
         const res = await searchOnboardingArtists(trimmed);
         setArtists(res);
+        hydrateMissingArtistImages(res, (name, url) => {
+          setArtists((prev) =>
+            prev.map((a) =>
+              a.artist_name.toLowerCase() === name.toLowerCase()
+                ? { ...a, artist_image: url }
+                : a
+            )
+          );
+        });
       } finally {
         setLoading(false);
       }
-    }, 300);
+    }, 250);
 
     return () => {
       if (debounceRef.current) window.clearTimeout(debounceRef.current);
@@ -203,7 +228,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
 
   if (step === "name") {
     return (
-      <div className="min-h-screen w-full bg-[#121212] text-white flex items-center justify-center p-5 relative overflow-hidden">
+      <div className="h-dvh w-full bg-[#121212] text-white flex items-center justify-center p-4 sm:p-5 relative overflow-y-auto overflow-x-hidden">
         <div
           aria-hidden="true"
           className="absolute -top-32 left-1/2 -translate-x-1/2 w-[520px] h-[520px] rounded-full pointer-events-none"
@@ -335,9 +360,9 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
   }
 
   return (
-    <div className="min-h-screen w-full bg-[#121212] text-white flex flex-col">
+    <div className="h-dvh w-full bg-[#121212] text-white flex flex-col overflow-hidden">
       {/* Sticky Top Header */}
-      <header className="sticky top-0 z-30 bg-[#121212]/95 backdrop-blur-xl border-b border-white/10">
+      <header className="shrink-0 z-30 bg-[#121212]/95 backdrop-blur-xl border-b border-white/10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-4 flex flex-col gap-4">
           <div className="flex items-start justify-between gap-4">
             <div>
@@ -380,7 +405,14 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
             <input
               type="text"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                const nextQ = e.target.value;
+                setQuery(nextQ);
+                if (!nextQ.trim()) {
+                  setLoading(false);
+                  setArtists(buildGenreArtistList(activeGenre, selected));
+                }
+              }}
               placeholder="Search artists..."
               aria-label="Search artists"
               className="w-full pl-10 pr-10 py-2.5 rounded-full bg-[#181818] border border-white/15 text-sm text-white placeholder:text-white/45 focus:outline-none focus:border-[#1DB954] transition-colors"
@@ -400,7 +432,9 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
                   type="button"
                   onClick={() => {
                     setQuery("");
+                    setLoading(false);
                     setActiveGenre(genre);
+                    setArtists(buildGenreArtistList(genre, selected));
                   }}
                   className={`px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
                     isActive
@@ -416,8 +450,11 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
         </div>
       </header>
 
-      {/* Circular Artist Grid */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 pb-32 overflow-y-auto">
+      {/* Circular Artist Grid — scrollable independently inside fixed h-dvh shell */}
+      <main
+        className="flex-1 min-h-0 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-6 pb-32 overflow-y-auto overscroll-contain"
+        style={{ WebkitOverflowScrolling: "touch" }}
+      >
         {loading && artists.length === 0 ? (
           <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-6">
             {Array.from({ length: 12 }).map((_, i) => (

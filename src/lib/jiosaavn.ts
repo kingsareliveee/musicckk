@@ -56,14 +56,30 @@ function secondsToDuration(totalSeconds: number): string {
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
+function isValidMediaImageUrl(url?: string): boolean {
+  if (!url) return false;
+  const lower = url.toLowerCase();
+  if (
+    lower.includes("artist-default") ||
+    lower.includes("_i/3.0/") ||
+    lower.includes("default_artist") ||
+    lower.includes("no-image")
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function pickImage(images?: JioImage[]): string {
   if (!Array.isArray(images) || images.length === 0) return "";
+  const validImages = images.filter((img) => isValidMediaImageUrl(img?.url));
+  if (validImages.length === 0) return "";
   const preferred = ["500x500", "150x150", "50x50"];
   for (const q of preferred) {
-    const found = images.find((img) => img.quality === q && img.url);
+    const found = validImages.find((img) => img.quality === q && img.url);
     if (found?.url) return found.url;
   }
-  return images[images.length - 1]?.url || images[0]?.url || "";
+  return validImages[validImages.length - 1]?.url || validImages[0]?.url || "";
 }
 
 function getQualityPreferenceOrder(
@@ -195,6 +211,7 @@ export async function searchArtists(
     `/api/search/artists?query=${encodeURIComponent(query)}&limit=${limit}`,
   );
   const results = extractResults(data) as JioArtistItem[];
+  const qLower = query.trim().toLowerCase();
   return results
     .map((artist) => ({
       id: artist.id || artist.name || "",
@@ -202,7 +219,14 @@ export async function searchArtists(
       thumbnail: pickImage(artist.image),
       verified: true,
     }))
-    .filter((a) => a.id);
+    .filter((a) => a.id)
+    .sort((a, b) => {
+      const aExact = a.name.toLowerCase() === qLower ? 2 : a.name.toLowerCase().startsWith(qLower) ? 1 : 0;
+      const bExact = b.name.toLowerCase() === qLower ? 2 : b.name.toLowerCase().startsWith(qLower) ? 1 : 0;
+      const aImg = a.thumbnail ? 1 : 0;
+      const bImg = b.thumbnail ? 1 : 0;
+      return bExact - aExact || bImg - aImg;
+    });
 }
 
 export async function searchPlaylists(

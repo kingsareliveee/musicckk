@@ -20,15 +20,16 @@ import { getOptimizedImageUrl } from "../utils/imageOptimizer";
 
 const GENRES = [
   "All",
+  "Ghazal & Qawwali",
+  "Punjabi",
+  "Bollywood",
   "Pop",
   "Hip-Hop",
-  "Bollywood",
   "Indie",
   "Rock",
   "Electronic",
   "R&B",
   "Lo-Fi",
-  "Punjabi",
 ];
 
 interface OnboardingProps {

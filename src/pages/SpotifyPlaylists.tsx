@@ -1,5 +1,7 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { usePlayerStore } from "../store/usePlayerStore";
+import { audioEngine } from "../lib/audioEngine";
 import {
   ArrowLeft,
   Disc,
@@ -37,6 +39,12 @@ export const SpotifyPlaylists: React.FC = () => {
   );
   const [urlInput, setUrlInput] = useState("");
   const [labelInput, setLabelInput] = useState("");
+
+  // Pause HTML5 player when viewing Spotify embeds so audio never overlaps
+  useEffect(() => {
+    audioEngine.pause();
+    usePlayerStore.getState().setIsPlaying(false);
+  }, []);
 
   const handleImport = (e: React.FormEvent) => {
     e.preventDefault();

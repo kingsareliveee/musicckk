@@ -6,7 +6,9 @@ import {
   normalizeTitle,
 } from "../utils/trackNormalization";
 import { getDislikedSongs, markSongNotInterested } from "../lib/dislikedSongs";
-import { fetchAutoplayNextTracks, logUserEvent } from "../services/musicEngine";
+import { logUserEvent } from "../services/musicEngine";
+import { detectVibeCluster, getSessionLockedAutoplay } from "../services/musicApi";
+import type { VibeCluster } from "../types/music";
 import { useLibraryStore } from "./useLibraryStore";
 import { useSettingsStore } from "./useSettingsStore";
 
@@ -35,6 +37,7 @@ interface PlayerState {
   duration: number;
   isShuffle: boolean;
   repeatMode: "none" | "all" | "one";
+  activeVibeCluster: VibeCluster | null;
 
   setCurrentSong: (song: Song | null) => void;
   setIsPlaying: (isPlaying: boolean) => void;
@@ -84,11 +87,19 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   duration: 0,
   isShuffle: false,
   repeatMode: "none",
+  activeVibeCluster: null,
 
   setCurrentSong: (song) => {
     const { currentSong, history } = get();
     if (song === null) {
-      set({ currentSong: null, isPlaying: false, isBuffering: false, currentTime: 0, duration: 0 });
+      set({
+        currentSong: null,
+        isPlaying: false,
+        isBuffering: false,
+        currentTime: 0,
+        duration: 0,
+        activeVibeCluster: null,
+      });
       return;
     }
     // Guard: if the same song is already loaded, skip entirely.
@@ -109,6 +120,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       duration: parseDurationToSeconds(song.duration),
       history: updatedHistory,
     });
+
+    // Detect active Vibe Cluster asynchronously for Guardrail B Session Lock
+    detectVibeCluster({ title: song.title, artist: song.artist, album: song.album })
+      .then((cluster) => {
+        if (get().currentSong?.videoId === song.videoId) {
+          set({ activeVibeCluster: cluster });
+        }
+      })
+      .catch(() => {});
 
     // Check if queue needs replenishment
     setTimeout(() => {
@@ -197,16 +217,22 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         if (currentSong.videoId) existingIds.add(currentSong.videoId);
         disliked.forEach((d) => d.videoId && existingIds.add(d.videoId));
 
-        // 1. Try Edge Function get_autoplay_next first
-        let recs = await fetchAutoplayNextTracks({
-          currentTrack: { track: currentSong.title, artist: currentSong.artist },
+        // 1. Guardrail B: Session-Locked Vibe Continuity + BPM + Anti-Duplicate Engine
+        const locked = await getSessionLockedAutoplay({
+          currentTrack: {
+            title: currentSong.title,
+            artist: currentSong.artist,
+            album: currentSong.album,
+          },
           excludeNormalizedTitles: Array.from(blockedTitles),
-          hiddenTrackKeys: disliked.map(
-            (d) => `${d.artist.toLowerCase()}::${normalizeTitle(d.title)}`
-          ),
+          existingIds: Array.from(existingIds),
         });
+        if (get().currentSong?.videoId === currentSong.videoId) {
+          set({ activeVibeCluster: locked.cluster });
+        }
+        let recs = locked.tracks;
 
-        // 2. Fallback to local smartRecommendations if needed
+        // 2. Secondary fallback to local smartRecommendations if needed (strictly excluding punjabi_urban during ghazal_qawwali lock)
         if (recs.length === 0) {
           const { getSmartRecommendations } = await import("../utils/smartRecommendations");
           recs = await getSmartRecommendations(currentSong, history, existingIds);
@@ -299,15 +325,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           const avoidIds = new Set<string>(disliked.map((d) => d.videoId));
           if (currentSong?.videoId) avoidIds.add(currentSong.videoId);
 
-          let smartSongs = currentSong
-            ? await fetchAutoplayNextTracks({
-                currentTrack: { track: currentSong.title, artist: currentSong.artist },
-                excludeNormalizedTitles: Array.from(blockedTitles),
-                hiddenTrackKeys: disliked.map(
-                  (d) => `${d.artist.toLowerCase()}::${normalizeTitle(d.title)}`
-                ),
-              })
-            : [];
+          let smartSongs: Song[] = [];
+          if (currentSong) {
+            const locked = await getSessionLockedAutoplay({
+              currentTrack: {
+                title: currentSong.title,
+                artist: currentSong.artist,
+                album: currentSong.album,
+              },
+              excludeNormalizedTitles: Array.from(blockedTitles),
+              existingIds: Array.from(avoidIds),
+            });
+            set({ activeVibeCluster: locked.cluster });
+            smartSongs = locked.tracks;
+          }
 
           if (smartSongs.length === 0) {
             const { getSmartRecommendations } = await import("../utils/smartRecommendations");

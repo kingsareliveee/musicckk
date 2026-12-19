@@ -306,25 +306,51 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => window.clearInterval(interval);
   }, []);
 
-  // ── MEDIA SESSION API INTEGRATION ────────────────────────────────────
+  // ── MEDIA SESSION API INTEGRATION (Updates on EVERY track change) ────
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
 
-    const current = storeRef.current.currentSong;
-    if (current) {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: current.title,
-        artist: current.artist,
-        album: current.album || "Musick",
-        artwork: current.thumbnail
-          ? [
-              { src: current.thumbnail, sizes: "96x96", type: "image/jpeg" },
-              { src: current.thumbnail, sizes: "256x256", type: "image/jpeg" },
-              { src: current.thumbnail, sizes: "512x512", type: "image/jpeg" },
-            ]
-          : [],
-      });
-    }
+    const updateMetadata = (song: Song | null) => {
+      if (!song) return;
+      const fallbackArt =
+        typeof window !== "undefined"
+          ? `${window.location.origin}/favicon.png`
+          : "/favicon.png";
+      const safeArt = (song.thumbnail || fallbackArt).replace(/^http:\/\//i, "https://");
+
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: song.title || "Musick",
+          artist: song.artist || "Artist",
+          album: song.album || "Musick",
+          artwork: [
+            { src: safeArt, sizes: "96x96", type: "image/jpeg" },
+            { src: safeArt, sizes: "256x256", type: "image/jpeg" },
+            { src: safeArt, sizes: "512x512", type: "image/jpeg" },
+          ],
+        });
+      } catch {
+        /* ignore MediaMetadata error on unsupported browsers */
+      }
+    };
+
+    const initial = usePlayerStore.getState();
+    updateMetadata(initial.currentSong);
+    navigator.mediaSession.playbackState = initial.isPlaying ? "playing" : "paused";
+
+    let prevSongId = initial.currentSong?.videoId;
+    let prevIsPlaying = initial.isPlaying;
+
+    const unsub = usePlayerStore.subscribe((state) => {
+      if (state.currentSong?.videoId !== prevSongId) {
+        prevSongId = state.currentSong?.videoId;
+        updateMetadata(state.currentSong);
+      }
+      if (state.isPlaying !== prevIsPlaying) {
+        prevIsPlaying = state.isPlaying;
+        navigator.mediaSession.playbackState = state.isPlaying ? "playing" : "paused";
+      }
+    });
 
     navigator.mediaSession.setActionHandler("play", () => {
       storeRef.current.setIsPlaying(true);
@@ -346,6 +372,10 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
         storeRef.current.setCurrentTime(details.seekTime);
       }
     });
+
+    return () => {
+      unsub();
+    };
   }, []);
 
   // ── PRELOAD NEXT SONG STREAM IN BACKGROUND (GAPLESS + QUALITY) ──────

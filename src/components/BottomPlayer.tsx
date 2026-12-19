@@ -13,6 +13,7 @@ import { InteractiveSeekBar } from "./InteractiveSeekBar";
 import { SongContextMenu } from "./SongContextMenu";
 import { getOptimizedImageUrl } from "../utils/imageOptimizer";
 import { useSettingsStore } from "../store/useSettingsStore";
+import { VIBE_CLUSTER_LABELS } from "../data/fallbackCatalog";
 import toast from "react-hot-toast";
 
 const NowPlayingPanel = lazy(() =>
@@ -38,6 +39,7 @@ export const BottomPlayer: React.FC = () => {
     volume,
     isShuffle,
     repeatMode,
+    activeVibeCluster,
     togglePlay,
     playNext,
     playPrevious,
@@ -178,6 +180,17 @@ export const BottomPlayer: React.FC = () => {
                   >
                     {currentSong.artist}
                   </span>
+                  {activeVibeCluster && (
+                    <span
+                      className="hidden sm:inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded-full shrink-0"
+                      style={{
+                        background: "rgba(29, 185, 84, 0.14)",
+                        color: "#1DB954",
+                      }}
+                    >
+                      {VIBE_CLUSTER_LABELS[activeVibeCluster]}
+                    </span>
+                  )}
                   {sleepTimer !== "Off" && (
                     <span
                       className="hidden sm:inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded-full shrink-0"

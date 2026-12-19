@@ -43,6 +43,7 @@ import {
 } from "../services/musicEngine";
 import { getOptimizedImageUrl } from "../utils/imageOptimizer";
 import { getStoredSpotifyPlaylists } from "../utils/storage";
+import { VIBE_CLUSTER_LABELS } from "../data/fallbackCatalog";
 
 const CreatePlaylistModal = lazy(() =>
   import("../components/CreatePlaylistModal").then((m) => ({
@@ -141,7 +142,7 @@ export const Home: React.FC = () => {
     useRecentlyPlayed();
   const { likedSongs } = useLikedSongs();
   const { playlists, getShareCode } = usePlaylists();
-  const { setCurrentSong, setQueue, togglePlay, currentSong, isPlaying } =
+  const { setCurrentSong, setQueue, togglePlay, currentSong, isPlaying, activeVibeCluster } =
     usePlayerStore();
   const likedList = Object.values(likedSongs);
 
@@ -368,6 +369,18 @@ export const Home: React.FC = () => {
                 />
                 {currentSong ? "Live Session Active" : "Tailored To Your Artists"}
               </div>
+              {activeVibeCluster && currentSong && (
+                <span
+                  className="px-3 py-1.5 rounded-full text-xs font-semibold backdrop-blur-md"
+                  style={{
+                    background: "rgba(29, 185, 84, 0.14)",
+                    color: "#1DB954",
+                    border: "1px solid rgba(29, 185, 84, 0.28)",
+                  }}
+                >
+                  Vibe Lock: {VIBE_CLUSTER_LABELS[activeVibeCluster]}
+                </span>
+              )}
               {activeMood && (
                 <span className="px-3 py-1.5 rounded-full text-xs font-medium bg-white/10 text-white/85 border border-white/10">
                   Mood: {activeMood}

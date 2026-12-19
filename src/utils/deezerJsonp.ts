@@ -40,7 +40,7 @@ let jsonpCounter = 0;
 
 export function deezerJsonp<T = unknown>(
   endpointWithQuery: string,
-  timeoutMs = 7000
+  timeoutMs = 5000
 ): Promise<T> {
   if (typeof document === "undefined") {
     return Promise.reject(new Error("JSONP requires a browser DOM"));
@@ -117,6 +117,21 @@ export async function searchDeezerArtist(
     return Array.isArray(res?.data) ? res.data : [];
   } catch {
     return [];
+  }
+}
+
+export interface DeezerTrackDetailResult extends DeezerTrackResult {
+  bpm?: number;
+}
+
+export async function getDeezerTrackById(
+  trackId: string | number
+): Promise<DeezerTrackDetailResult | null> {
+  if (!trackId) return null;
+  try {
+    return await deezerJsonp<DeezerTrackDetailResult>(`/track/${trackId}`, 5000);
+  } catch {
+    return null;
   }
 }
 

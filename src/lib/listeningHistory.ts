@@ -1,16 +1,10 @@
 /**
  * listeningHistory.ts
  * -------------------
- * Direct Supabase operations for listening_history.
- *
- * Single-pass upsert strategy:
- *   Check existing row by (user_id, song_id) -> UPDATE if found, INSERT if missing.
- *   Writes strictly when session completes / thresholds met.
+ * 100% localStorage listening history persistence.
  */
 
-import { supabase } from "./supabase";
 import type { Song } from "../store/usePlayerStore";
-import { logStructuredError } from "../utils/logger";
 
 export interface HistoryEntry {
   id: string;
@@ -18,9 +12,9 @@ export interface HistoryEntry {
   title: string;
   artist: string;
   thumbnail: string;
-  duration: number; // seconds
+  duration: number;
   play_count: number;
-  listened_at: string; // ISO timestamp
+  listened_at: string;
 }
 
 function durationToSeconds(dur: string | undefined): number {
@@ -31,12 +25,12 @@ function durationToSeconds(dur: string | undefined): number {
   return parts[0] || 0;
 }
 
-const GUEST_HISTORY_KEY = "musick-guest-history";
-const GUEST_MAX = 100;
+const HISTORY_KEY = "musick-guest-history";
+const MAX_HISTORY = 100;
 
-function guestLoad(): HistoryEntry[] {
+export function guestLoad(): HistoryEntry[] {
   try {
-    return JSON.parse(localStorage.getItem(GUEST_HISTORY_KEY) || "[]");
+    return JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
   } catch {
     return [];
   }
@@ -44,7 +38,7 @@ function guestLoad(): HistoryEntry[] {
 
 function guestSave(entries: HistoryEntry[]) {
   try {
-    localStorage.setItem(GUEST_HISTORY_KEY, JSON.stringify(entries.slice(0, GUEST_MAX)));
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(entries.slice(0, MAX_HISTORY)));
   } catch {}
 }
 
@@ -68,7 +62,7 @@ export function guestUpsert(song: Song, _listenedSeconds: number): HistoryEntry[
   }
 
   const newEntry: HistoryEntry = {
-    id: `guest-${songId}`,
+    id: `hist-${songId}`,
     song_id: songId,
     title: song.title || "Unknown Title",
     artist: song.artist || "Unknown Artist",
@@ -93,234 +87,45 @@ export function guestDelete(songId: string): HistoryEntry[] {
 }
 
 export function guestClear(): void {
-  localStorage.removeItem(GUEST_HISTORY_KEY);
+  localStorage.removeItem(HISTORY_KEY);
 }
 
-/**
- * Single-pass record or increment play count.
- */
 export async function upsertListeningHistory(
-  userId: string,
+  _userId: string,
   song: Song,
   listenedSeconds: number,
-  totalDurationSeconds: number
+  _totalDurationSeconds: number
 ): Promise<{ error: string | null }> {
-  const songId = song?.videoId || (song as any)?.id;
-  if (!userId || !songId) return { error: "Missing userId or songId" };
-
-  const now = new Date().toISOString();
-  const completed = totalDurationSeconds > 0 && listenedSeconds >= totalDurationSeconds * 0.8;
-  const provider = song.provider || "jiosaavn";
-
-  try {
-    // 1. Check if row exists for user + song
-    const { data: existing, error: fetchErr } = await supabase
-      .from("listening_history")
-      .select("id, play_count, listened_seconds")
-      .eq("user_id", userId)
-      .eq("song_id", songId)
-      .maybeSingle();
-
-    if (fetchErr && fetchErr.code !== "PGRST116") {
-      logStructuredError({
-        operation: "listening_history.check_existing",
-        status: fetchErr.code || 400,
-        code: fetchErr.code,
-        message: fetchErr.message,
-        details: fetchErr.details,
-        hint: fetchErr.hint,
-      });
-    }
-
-    if (existing) {
-      // UPDATE existing row
-      const { error: updateErr } = await supabase
-        .from("listening_history")
-        .update({
-          play_count: (existing.play_count || 1) + 1,
-          listened_seconds: Math.max(existing.listened_seconds || 0, listenedSeconds),
-          listened_at: now,
-          completed: completed || false,
-          thumbnail: song.thumbnail || null,
-          image_url: song.thumbnail || null,
-          artist: song.artist || "Unknown Artist",
-          title: song.title || "Unknown Title",
-          provider,
-        })
-        .eq("id", existing.id);
-
-      if (updateErr) {
-        logStructuredError({
-          operation: "listening_history.update",
-          status: updateErr.code || 400,
-          code: updateErr.code,
-          message: updateErr.message,
-          details: updateErr.details,
-          hint: updateErr.hint,
-        });
-        return { error: updateErr.message };
-      }
-    } else {
-      // INSERT new row
-      const { error: insertErr } = await supabase
-        .from("listening_history")
-        .insert({
-          user_id: userId,
-          song_id: songId,
-          provider,
-          title: song.title || "Unknown Title",
-          artist: song.artist || "Unknown Artist",
-          album: song.album || null,
-          image_url: song.thumbnail || null,
-          thumbnail: song.thumbnail || null,
-          duration: totalDurationSeconds || 0,
-          listened_seconds: listenedSeconds || 0,
-          play_count: 1,
-          completed,
-          listened_at: now,
-        });
-
-      if (insertErr) {
-        logStructuredError({
-          operation: "listening_history.insert",
-          status: insertErr.code || 400,
-          code: insertErr.code,
-          message: insertErr.message,
-          details: insertErr.details,
-          hint: insertErr.hint,
-        });
-        return { error: insertErr.message };
-      }
-    }
-
-    return { error: null };
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    logStructuredError({
-      operation: "listening_history.catch",
-      status: 500,
-      code: "EXCEPTION",
-      message: msg,
-    });
-    return { error: msg };
-  }
+  guestUpsert(song, listenedSeconds);
+  return { error: null };
 }
 
 export async function fetchRecentHistory(
-  userId: string,
+  _userId?: string,
   limit = 50
 ): Promise<{ data: HistoryEntry[]; error: string | null }> {
-  try {
-    const { data, error } = await supabase
-      .from("listening_history")
-      .select("*")
-      .eq("user_id", userId)
-      .order("listened_at", { ascending: false })
-      .limit(limit);
-
-    if (error) {
-      logStructuredError({
-        operation: "listening_history.fetch_recent",
-        status: error.code || 400,
-        code: error.code,
-        message: error.message,
-        details: error.details,
-        hint: error.hint,
-      });
-      throw error;
-    }
-
-    const entries: HistoryEntry[] = (data || [])
-      .filter((r: any) => r && (r.song_id || r.id))
-      .map((r: any) => ({
-        id: r.id || `hist-${r.song_id}`,
-        song_id: r.song_id || r.video_id || "",
-        title: r.title || "Unknown Title",
-        artist: r.artist || "Unknown Artist",
-        thumbnail: r.thumbnail || r.image_url || "",
-        duration: r.duration || 0,
-        play_count: r.play_count || 1,
-        listened_at: r.listened_at || r.played_at || new Date().toISOString(),
-      }));
-
-    return { data: entries, error: null };
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return { data: guestFetchAll(), error: msg };
-  }
+  return { data: guestFetchAll().slice(0, limit), error: null };
 }
 
 export async function fetchMostPlayed(
-  userId: string,
+  _userId?: string,
   limit = 20
 ): Promise<{ data: HistoryEntry[]; error: string | null }> {
-  try {
-    const { data, error } = await supabase
-      .from("listening_history")
-      .select("*")
-      .eq("user_id", userId)
-      .order("play_count", { ascending: false })
-      .limit(limit);
-
-    if (error) {
-      logStructuredError({
-        operation: "listening_history.fetch_most_played",
-        status: error.code || 400,
-        code: error.code,
-        message: error.message,
-        details: error.details,
-        hint: error.hint,
-      });
-      throw error;
-    }
-
-    const entries: HistoryEntry[] = (data || [])
-      .filter((r: any) => r && (r.song_id || r.id))
-      .map((r: any) => ({
-        id: r.id || `hist-${r.song_id}`,
-        song_id: r.song_id || r.video_id || "",
-        title: r.title || "Unknown Title",
-        artist: r.artist || "Unknown Artist",
-        thumbnail: r.thumbnail || r.image_url || "",
-        duration: r.duration || 0,
-        play_count: r.play_count || 1,
-        listened_at: r.listened_at || r.played_at || new Date().toISOString(),
-      }));
-
-    return { data: entries, error: null };
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    const guestData = guestFetchAll().sort((a, b) => b.play_count - a.play_count).slice(0, limit);
-    return { data: guestData, error: msg };
-  }
+  const sorted = [...guestFetchAll()]
+    .sort((a, b) => b.play_count - a.play_count)
+    .slice(0, limit);
+  return { data: sorted, error: null };
 }
 
 export async function deleteHistoryEntry(
-  userId: string,
+  _userId: string,
   songId: string
 ): Promise<{ error: string | null }> {
-  try {
-    const { error } = await supabase
-      .from("listening_history")
-      .delete()
-      .eq("user_id", userId)
-      .eq("song_id", songId);
-
-    if (error) throw error;
-    return { error: null };
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return { error: msg };
-  }
+  guestDelete(songId);
+  return { error: null };
 }
 
-export async function clearAllHistory(userId: string): Promise<{ error: string | null }> {
-  try {
-    const { error } = await supabase.from("listening_history").delete().eq("user_id", userId);
-    if (error) throw error;
-    return { error: null };
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return { error: msg };
-  }
+export async function clearAllHistory(_userId?: string): Promise<{ error: string | null }> {
+  guestClear();
+  return { error: null };
 }

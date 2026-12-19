@@ -1,13 +1,13 @@
 import React, { useEffect, useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Search, Check, Loader2, ArrowLeft, Sparkles } from "lucide-react";
+import { Search, Check, Loader2, ArrowLeft, ArrowRight, Sparkles, User } from "lucide-react";
 import toast from "react-hot-toast";
-import { useAuth } from "../hooks/useAuth";
+import { getLocalProfile, saveLocalProfile } from "../lib/localProfile";
 import {
   fetchArtistsByGenre,
   fetchSimilarArtists,
-  fetchUserSeedArtists,
+  getLocalSeedArtists,
   saveUserSeedArtists,
   searchOnboardingArtists,
   type SeedArtist,
@@ -33,10 +33,16 @@ interface OnboardingProps {
 
 export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const existingProfile = getLocalProfile();
+
+  const [step, setStep] = useState<"name" | "artists">(() =>
+    existingProfile?.firstName ? "artists" : "name"
+  );
+  const [firstName, setFirstName] = useState<string>(existingProfile?.firstName || "");
+  const [lastName, setLastName] = useState<string>(existingProfile?.lastName || "");
 
   const [artists, setArtists] = useState<SeedArtist[]>([]);
-  const [selected, setSelected] = useState<SeedArtist[]>([]);
+  const [selected, setSelected] = useState<SeedArtist[]>(() => getLocalSeedArtists());
   const [activeGenre, setActiveGenre] = useState<string>("All");
   const [query, setQuery] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(true);
@@ -45,22 +51,9 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
 
   const debounceRef = useRef<number | null>(null);
 
-  // Preload existing seed artists when revisiting /onboarding to edit taste profile
-  useEffect(() => {
-    let active = true;
-    fetchUserSeedArtists(user?.id).then((existing) => {
-      if (active && existing.length > 0) {
-        setSelected(existing);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [user?.id]);
-
   // Fetch artists on genre change when search query is empty
   useEffect(() => {
-    if (query.trim()) return;
+    if (step !== "artists" || query.trim()) return;
     let active = true;
     setLoading(true);
     fetchArtistsByGenre(activeGenre)
@@ -84,10 +77,11 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeGenre]);
+  }, [activeGenre, step]);
 
-  // 300ms debounced search
+  // 300ms debounced artist search
   useEffect(() => {
+    if (step !== "artists") return;
     const trimmed = query.trim();
     if (!trimmed) return;
 
@@ -105,7 +99,21 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
     return () => {
       if (debounceRef.current) window.clearTimeout(debounceRef.current);
     };
-  }, [query]);
+  }, [query, step]);
+
+  const handleNameContinue = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firstName.trim()) {
+      toast.error("Please enter your first name");
+      return;
+    }
+    if (!lastName.trim()) {
+      toast.error("Please enter your last name");
+      return;
+    }
+    saveLocalProfile(firstName, lastName);
+    setStep("artists");
+  };
 
   const handleToggleArtist = async (artist: SeedArtist) => {
     const exists = selected.some(
@@ -121,7 +129,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
 
     setSelected((prev) => [...prev, artist]);
 
-    // Signature Spotify Behavior: immediately suggest 3-4 non-duplicate similar artists right next to clicked artist
+    // Insert 3-4 similar artists right next to the clicked artist
     setExpandingArtist(artist.artist_name);
     fetchSimilarArtists(artist.artist_name)
       .then((similar) => {
@@ -150,20 +158,106 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
 
   const handleDone = async () => {
     if (selected.length < 3 || saving) return;
+    if (!firstName.trim()) {
+      setStep("name");
+      toast.error("Please enter your name first");
+      return;
+    }
     setSaving(true);
     try {
-      await saveUserSeedArtists(user?.id, selected);
-      toast.success("Your taste profile is ready!");
+      saveLocalProfile(firstName, lastName);
+      await saveUserSeedArtists(selected);
+      toast.success(`Welcome, ${firstName.trim()}! Your mix is ready.`);
       onComplete?.();
       navigate("/");
     } catch {
-      toast.error("Failed to save artists, please try again");
+      toast.error("Failed to save your preferences");
     } finally {
       setSaving(false);
     }
   };
 
   const remaining = Math.max(0, 3 - selected.length);
+
+  if (step === "name") {
+    return (
+      <div className="min-h-screen w-full bg-[#121212] text-white flex items-center justify-center p-5 relative overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="absolute -top-32 left-1/2 -translate-x-1/2 w-[520px] h-[520px] rounded-full pointer-events-none"
+          style={{
+            background: "radial-gradient(circle, rgba(29,185,84,0.16) 0%, transparent 70%)",
+            filter: "blur(60px)",
+          }}
+        />
+
+        <motion.div
+          initial={{ opacity: 0, y: 18 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="relative z-10 w-full max-w-md rounded-3xl bg-[#181818] border border-white/10 p-8 shadow-2xl"
+        >
+          <div className="flex items-center gap-3 mb-6">
+            <div className="w-11 h-11 rounded-2xl bg-[#1DB954]/15 border border-[#1DB954]/30 flex items-center justify-center text-[#1DB954]">
+              <User className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-widest text-[#1DB954]">
+                Welcome to Musick
+              </span>
+              <h1 className="text-2xl font-extrabold tracking-tight font-display">
+                Tell us your name
+              </h1>
+            </div>
+          </div>
+
+          <p className="text-sm text-white/65 mb-6">
+            No account or password needed. Your name and music taste stay right on this device.
+          </p>
+
+          <form onSubmit={handleNameContinue} className="space-y-4">
+            <div>
+              <label htmlFor="first-name" className="block text-xs font-semibold uppercase tracking-wider text-white/60 mb-1.5">
+                First Name
+              </label>
+              <input
+                id="first-name"
+                type="text"
+                autoFocus
+                required
+                placeholder="e.g. Anuj"
+                value={firstName}
+                onChange={(e) => setFirstName(e.target.value)}
+                className="w-full px-4 py-3 rounded-xl bg-[#121212] border border-white/15 text-white placeholder:text-white/35 focus:outline-none focus:border-[#1DB954] transition-colors"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="last-name" className="block text-xs font-semibold uppercase tracking-wider text-white/60 mb-1.5">
+                Last Name
+              </label>
+              <input
+                id="last-name"
+                type="text"
+                required
+                placeholder="e.g. Sharma"
+                value={lastName}
+                onChange={(e) => setLastName(e.target.value)}
+                className="w-full px-4 py-3 rounded-xl bg-[#121212] border border-white/15 text-white placeholder:text-white/35 focus:outline-none focus:border-[#1DB954] transition-colors"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full mt-2 py-3.5 rounded-full bg-[#1DB954] text-black font-bold text-sm flex items-center justify-center gap-2 hover:scale-[1.02] active:scale-[0.98] transition-transform cursor-pointer shadow-[0_0_24px_rgba(29,185,84,0.3)]"
+            >
+              Choose Your Artists
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </form>
+        </motion.div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen w-full bg-[#121212] text-white flex flex-col">
@@ -173,7 +267,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
           <div className="flex items-start justify-between gap-4">
             <div>
               <div className="flex items-center gap-2 mb-1.5">
-                {onComplete ? null : (
+                {existingProfile?.firstName && selected.length >= 3 && (
                   <button
                     type="button"
                     onClick={() => navigate("/")}
@@ -185,14 +279,21 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
                 )}
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-[#1DB954]">
                   <Sparkles className="w-3.5 h-3.5" />
-                  Personalize Musick
+                  Hi {firstName.trim()} • Personalize Musick
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setStep("name")}
+                  className="text-xs text-white/55 hover:text-white underline ml-1 cursor-pointer"
+                >
+                  Edit name
+                </button>
               </div>
               <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight font-display">
                 Choose 3 or more artists you like.
               </h1>
               <p className="text-sm text-white/70 mt-1">
-                Tap artists you love. We’ll instantly suggest similar ones and build your custom mixes.
+                Tap artists you love. We’ll instantly suggest similar ones and build your personalized albums & mixes.
               </p>
             </div>
           </div>
@@ -297,14 +398,12 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
                       }}
                     />
 
-                    {/* Selected floating green checkmark badge */}
                     {isSelected && (
                       <span className="absolute -top-1 -right-1 w-7 h-7 rounded-full bg-[#1DB954] text-black flex items-center justify-center shadow-lg border-2 border-[#121212]">
                         <Check className="w-4 h-4 stroke-[3]" />
                       </span>
                     )}
 
-                    {/* Subtle loading spinner while expanding similar artists */}
                     {expandingArtist === artist.artist_name && (
                       <span className="absolute bottom-1 right-1 w-6 h-6 rounded-full bg-black/80 text-[#1DB954] flex items-center justify-center">
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -329,7 +428,6 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
       {/* Sticky Bottom Action Bar */}
       <footer className="fixed bottom-0 inset-x-0 z-40 bg-[#181818]/95 backdrop-blur-xl border-t border-white/10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
-          {/* Overlapping mini circular avatars on the left */}
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex items-center -space-x-2.5 overflow-hidden">
               {selected.slice(0, 6).map((s) => (
@@ -353,7 +451,6 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
             </span>
           </div>
 
-          {/* Primary CTA button on the right */}
           <button
             type="button"
             disabled={remaining > 0 || saving}

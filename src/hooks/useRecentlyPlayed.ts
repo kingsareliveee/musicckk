@@ -1,86 +1,50 @@
 import { useEffect, useRef } from "react";
-import { supabase } from "../lib/supabase";
 import { useLibraryStore } from "../store/useLibraryStore";
 import type { Song } from "../store/usePlayerStore";
-import { logStructuredError } from "../utils/logger";
 
-function durationToSeconds(dur: string): number {
-  if (!dur) return 0;
-  const parts = dur.split(":").map(Number);
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-  if (parts.length === 2) return parts[0] * 60 + parts[1];
-  return parts[0] || 0;
+const RECENTLY_PLAYED_KEY = "musick-recently-played-v1";
+const MAX_RECENT = 50;
+
+function loadRecentlyPlayed(): Song[] {
+  try {
+    const raw = localStorage.getItem(RECENTLY_PLAYED_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
-function secondsToDuration(sec: number | null | undefined): string {
-  if (!sec || sec <= 0) return "0:00";
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${m}:${s.toString().padStart(2, "0")}`;
+function saveRecentlyPlayed(songs: Song[]): void {
+  try {
+    localStorage.setItem(
+      RECENTLY_PLAYED_KEY,
+      JSON.stringify(songs.slice(0, MAX_RECENT))
+    );
+  } catch {}
 }
 
 export const useRecentlyPlayed = () => {
-  const { user, recentlyPlayed, setRecentlyPlayed, addRecentlyPlayed } = useLibraryStore();
+  const { recentlyPlayed, setRecentlyPlayed, addRecentlyPlayed } =
+    useLibraryStore();
   const lastLoggedRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!user) {
-      setRecentlyPlayed([]);
-      return;
-    }
-
-    const fetchHistory = async () => {
-      try {
-        const { data, error } = await supabase
-          .from("recently_played")
-          .select("*")
-          .eq("user_id", user.id)
-          .order("played_at", { ascending: false })
-          .limit(20);
-
-        if (error) throw error;
-
-        const seen = new Set<string>();
-        const history: Song[] = [];
-        for (const row of data || []) {
-          const vid = row.song_id || row.video_id;
-          if (!vid || seen.has(vid)) continue;
-          seen.add(vid);
-          history.push({
-            videoId: vid,
-            title: row.title || "Unknown Title",
-            artist: row.artist || "Unknown Artist",
-            thumbnail: row.thumbnail || "",
-            duration: secondsToDuration(row.duration),
-            provider: row.provider || "jiosaavn",
-            providerSongId: vid,
-          });
-          if (history.length >= 50) break;
-        }
-        setRecentlyPlayed(history);
-
-        if (history.length > 0) {
-          lastLoggedRef.current = history[0].videoId;
-        }
-      } catch (err: any) {
-        logStructuredError({
-          operation: "recently_played.fetch",
-          status: err?.status || 400,
-          code: err?.code || "FETCH_FAILED",
-          message: err?.message || "Failed to fetch recently played",
-          details: err,
-        });
+    const existing = useLibraryStore.getState().recentlyPlayed;
+    if (existing.length === 0) {
+      const stored = loadRecentlyPlayed();
+      if (stored.length > 0) {
+        setRecentlyPlayed(stored);
+        lastLoggedRef.current = stored[0]?.videoId || null;
       }
-    };
-
-    fetchHistory();
-  }, [user, setRecentlyPlayed]);
+    }
+  }, [setRecentlyPlayed]);
 
   const logPlay = async (song: Song) => {
-    if (!user || !song) return;
+    if (!song) return;
     const vid = song.videoId || (song as any).id;
     if (!vid) return;
-
     if (lastLoggedRef.current === vid) return;
 
     const songWithId = {
@@ -90,14 +54,19 @@ export const useRecentlyPlayed = () => {
       providerSongId: vid,
     } as Song;
 
-    // Optimistic UI update
     addRecentlyPlayed(songWithId);
     lastLoggedRef.current = vid;
 
-    // Log to top_tracks locally
+    saveRecentlyPlayed(useLibraryStore.getState().recentlyPlayed);
+
+    // Track top tracks locally
     try {
-      const topTracks = JSON.parse(localStorage.getItem("musick-top-tracks") || "[]");
-      const idx = topTracks.findIndex((t: any) => t.video_id === vid || t.id === vid);
+      const topTracks = JSON.parse(
+        localStorage.getItem("musick-top-tracks") || "[]"
+      );
+      const idx = topTracks.findIndex(
+        (t: any) => t.video_id === vid || t.id === vid
+      );
       if (idx !== -1) {
         topTracks[idx].play_count += 1;
       } else {
@@ -113,43 +82,6 @@ export const useRecentlyPlayed = () => {
       }
       localStorage.setItem("musick-top-tracks", JSON.stringify(topTracks));
     } catch {}
-
-    try {
-      await supabase.from("recently_played").delete().match({ user_id: user.id, song_id: vid });
-
-      const { error } = await supabase
-        .from("recently_played")
-        .insert({
-          user_id: user.id,
-          song_id: vid,
-          provider: song.provider || "jiosaavn",
-          video_id: vid,
-          title: song.title || "Unknown Title",
-          artist: song.artist || "Unknown Artist",
-          thumbnail: song.thumbnail || "",
-          duration: durationToSeconds(song.duration),
-          played_at: new Date().toISOString(),
-        });
-
-      if (error) {
-        logStructuredError({
-          operation: "recently_played.insert",
-          status: error.code || 400,
-          code: error.code || "DB_INSERT_FAILED",
-          message: error.message,
-          details: error.details,
-          hint: error.hint,
-        });
-      }
-    } catch (err: any) {
-      logStructuredError({
-        operation: "recently_played.insert_catch",
-        status: err?.status || 400,
-        code: err?.code || "DB_ERROR",
-        message: err?.message || "Insert exception",
-        details: err,
-      });
-    }
   };
 
   return { recentlyPlayed, logPlay };

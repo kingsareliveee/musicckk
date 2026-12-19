@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, lazy, Suspense } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,26 +10,27 @@ import { useLikedSongs } from "../hooks/useLikedSongs";
 import { usePlaylists } from "../hooks/usePlaylists";
 import { usePlayerStore, type Song } from "../store/usePlayerStore";
 import { useAuth } from "../hooks/useAuth";
-import { Play, Pause, Sparkles, LogIn, TrendingUp, ThumbsDown, RefreshCw, Shuffle, Disc3 } from "lucide-react";
+import {
+  Play,
+  Pause,
+  Sparkles,
+  ThumbsDown,
+  Shuffle,
+  Disc3,
+  Clock,
+  Disc,
+  Mic2,
+  Plus,
+  Download,
+  Share2,
+} from "lucide-react";
 import toast from "react-hot-toast";
-import {
-  getPopularSongs,
-  getRecommendations,
-  searchSongs,
-} from "../lib/jiosaavn";
-import {
-  fetchAiRecommendations,
-  getCachedAiRecommendations,
-  removeSongFromAiCache,
-  shouldRefreshAiCache,
-  type AiRecommendationResult,
-} from "../services/aiRecommendations";
+import { searchSongs } from "../lib/jiosaavn";
 import {
   DISLIKED_CHANGED_EVENT,
   getDislikedSongs,
   isSongDisliked,
   markSongNotInterested,
-  syncDislikedSongsFromSupabase,
 } from "../lib/dislikedSongs";
 import {
   fetchHomeMusicEngine,
@@ -39,6 +40,22 @@ import {
   type SeedArtist,
 } from "../services/musicEngine";
 import { getOptimizedImageUrl } from "../utils/imageOptimizer";
+
+const CreatePlaylistModal = lazy(() =>
+  import("../components/CreatePlaylistModal").then((m) => ({
+    default: m.CreatePlaylistModal,
+  }))
+);
+const ImportPlaylistModal = lazy(() =>
+  import("../components/ImportPlaylistModal").then((m) => ({
+    default: m.ImportPlaylistModal,
+  }))
+);
+const PlaylistShareModal = lazy(() =>
+  import("../components/PlaylistShareModal").then((m) => ({
+    default: m.PlaylistShareModal,
+  }))
+);
 
 const MOOD_QUERIES: Record<string, string> = {
   Focus: "lofi hip hop focus study",
@@ -60,18 +77,6 @@ const MOODS = [
   "Late Night",
 ];
 
-const GENRE_FILTERS = [
-  "Bollywood",
-  "Punjabi",
-  "Pop",
-  "Hip-Hop",
-  "Indie",
-  "R&B",
-  "Lofi",
-  "Electronic",
-];
-
-/* ── Animated waveform visualizer (hero) ─────────────────── */
 const HeroWaveform = React.memo(() => (
   <div className="flex items-end gap-[2.5px]" style={{ height: 22 }}>
     {Array.from({ length: 18 }).map((_, i) => (
@@ -90,7 +95,6 @@ const HeroWaveform = React.memo(() => (
 ));
 HeroWaveform.displayName = "HeroWaveform";
 
-/* ── Section heading ─────────────────────────────────────── */
 const SectionHeader: React.FC<{
   icon: React.ReactNode;
   title: string;
@@ -107,7 +111,6 @@ const SectionHeader: React.FC<{
   </div>
 );
 
-/* ── Card entrance animation ─────────────────────────────── */
 const cardVariants = {
   hidden: { opacity: 0, y: 20 },
   visible: (i: number) => ({
@@ -127,65 +130,92 @@ export const Home: React.FC = () => {
   const { user } = useAuth();
   const { recentlyPlayed } = useRecentlyPlayed();
   const { likedSongs } = useLikedSongs();
-  const { playlists } = usePlaylists();
+  const { playlists, getShareCode } = usePlaylists();
   const { setCurrentSong, setQueue, togglePlay, currentSong, isPlaying } =
     usePlayerStore();
   const likedList = Object.values(likedSongs);
 
   const [activeMood, setActiveMood] = useState<string | null>(null);
-  const [activeGenre, setActiveGenre] = useState<string | null>(null);
   const [dislikedRevision, setDislikedRevision] = useState(0);
+  const [showCreatePlaylist, setShowCreatePlaylist] = useState(false);
+  const [showImportPlaylist, setShowImportPlaylist] = useState(false);
+  const [sharePlaylistTarget, setSharePlaylistTarget] = useState<{
+    name: string;
+    code: string;
+    count: number;
+  } | null>(null);
 
-  // Sync disliked songs from Supabase & listen for feedback updates
   useEffect(() => {
-    if (user?.id) {
-      syncDislikedSongsFromSupabase(user.id).then(() => {
-        setDislikedRevision((r) => r + 1);
-      });
-    }
     const onDislikedChanged = () => setDislikedRevision((r) => r + 1);
     window.addEventListener(DISLIKED_CHANGED_EVENT, onDislikedChanged);
-    return () => window.removeEventListener(DISLIKED_CHANGED_EVENT, onDislikedChanged);
-  }, [user?.id]);
+    return () =>
+      window.removeEventListener(DISLIKED_CHANGED_EVENT, onDislikedChanged);
+  }, []);
 
-  // ── User Seed Artists & Music Engine Shelves (Last.fm + Deezer) ──
+  // User Selected Artists (with photos)
   const { data: seedArtists = [] } = useQuery<SeedArtist[]>({
-    queryKey: ["user-seed-artists", user?.id || "guest"],
-    queryFn: () => fetchUserSeedArtists(user?.id),
+    queryKey: ["user-seed-artists"],
+    queryFn: () => fetchUserSeedArtists(),
     staleTime: 10 * 60 * 1000,
   });
 
-  const {
-    data: homeEngineData,
-    isLoading: engineLoading,
-  } = useQuery<HomeRecommendationsResponse>({
-    queryKey: [
+  // Personalized Artists, Albums, and Mixes (NO trending/popular clutter)
+  const engineQueryKey = useMemo(
+    () => [
       "home-music-engine",
-      user?.id || "guest",
       seedArtists.map((a) => a.artist_name).join(","),
     ],
-    queryFn: async () => {
-      const hiddenKeys = getDislikedSongs(user?.id).map(
-        (d) => `${d.artist.toLowerCase()}::${d.title.toLowerCase()}`
-      );
-      return fetchHomeMusicEngine({
-        seedArtists: seedArtists.map((a) => a.artist_name),
-        likedTracks: likedList.slice(0, 8).map((s) => ({ track: s.title, artist: s.artist })),
-        hiddenTrackKeys: hiddenKeys,
-        recentTrackTitles: recentlyPlayed.slice(0, 20).map((s) => s.title),
-      });
-    },
-    staleTime: 15 * 60 * 1000,
-  });
+    [seedArtists]
+  );
 
-  // ── Cached Popular Songs (React Query) ──
-  const { data: popularSongs = [], isLoading: popularLoading } = useQuery<Song[]>({
-    queryKey: ["popular-songs"],
-    queryFn: () => getPopularSongs(),
-    staleTime: 20 * 60 * 1000,
-  });
+  const { data: homeEngineData, isLoading: engineLoading } =
+    useQuery<HomeRecommendationsResponse>({
+      queryKey: engineQueryKey,
+      queryFn: async () => {
+        const hiddenKeys = getDislikedSongs().map(
+          (d) => `${d.artist.toLowerCase()}::${d.title.toLowerCase()}`
+        );
+        return fetchHomeMusicEngine({
+          seedArtists: seedArtists.map((a) => a.artist_name),
+          likedTracks: likedList
+            .slice(0, 8)
+            .map((s) => ({ track: s.title, artist: s.artist })),
+          hiddenTrackKeys: hiddenKeys,
+          recentTrackTitles: recentlyPlayed.slice(0, 20).map((s) => s.title),
+        });
+      },
+      staleTime: 15 * 60 * 1000,
+    });
 
-  // ── Cached Mood Soundtracks (React Query) ──
+  // Filter out disliked tracks dynamically
+  const disliked = useMemo(
+    () => getDislikedSongs(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dislikedRevision]
+  );
+
+  const madeForYouSongs = useMemo(
+    () =>
+      (homeEngineData?.madeForYou || []).filter(
+        (s) => !isSongDisliked(s, disliked)
+      ),
+    [homeEngineData?.madeForYou, disliked]
+  );
+
+  const artistShelves = useMemo(
+    () =>
+      (homeEngineData?.becauseYouLiked || [])
+        .map((shelf) => ({
+          ...shelf,
+          tracks: shelf.tracks.filter((s) => !isSongDisliked(s, disliked)),
+        }))
+        .filter((shelf) => shelf.tracks.length > 0),
+    [homeEngineData?.becauseYouLiked, disliked]
+  );
+
+  const artistAlbums = homeEngineData?.albums || [];
+
+  // Mood Soundtracks
   const { data: moodSongs = [], isLoading: moodLoading } = useQuery<Song[]>({
     queryKey: ["mood-songs", activeMood],
     queryFn: async () => {
@@ -197,110 +227,26 @@ export const Home: React.FC = () => {
     staleTime: 10 * 60 * 1000,
   });
 
-  // ── AI Personalized Suggestions (Instant Cache + Background Refresh) ──
-  const aiQueryKey = useMemo(
-    () => ["ai-recommendations", user?.id || "guest", activeMood || "all", activeGenre || "all"],
-    [user?.id, activeMood, activeGenre]
-  );
-
-  const cachedAiData = useMemo(
-    () => getCachedAiRecommendations(user?.id, activeMood, activeGenre) ?? undefined,
-    [user?.id, activeMood, activeGenre]
-  );
-
-  const {
-    data: aiResult,
-    isLoading: aiLoading,
-    isFetching: aiRefreshing,
-    refetch: refetchAi,
-  } = useQuery<AiRecommendationResult>({
-    queryKey: aiQueryKey,
-    queryFn: () =>
-      fetchAiRecommendations({
-        userId: user?.id,
-        mood: activeMood,
-        genre: activeGenre,
-      }),
-    initialData: cachedAiData,
-    initialDataUpdatedAt: cachedAiData ? Date.now() - (shouldRefreshAiCache(user?.id, activeMood, activeGenre) ? 9 * 60 * 60 * 1000 : 0) : undefined,
-    staleTime: 8 * 60 * 60 * 1000, // 8 hours
-  });
-
-  // Filter out any disliked songs immediately in UI
-  const aiSongs = useMemo(() => {
-    const raw = aiResult?.songs || [];
-    const disliked = getDislikedSongs(user?.id);
-    return raw.filter((s) => !isSongDisliked(s, disliked));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aiResult, user?.id, dislikedRevision]);
-
-  // ── Artists & Playlists discovery (React Query) ──
-  const { data: discoveryData } = useQuery({
-    queryKey: ["discovery-collections", user?.id],
-    queryFn: async () => {
-      const prefGenre =
-        localStorage.getItem("musick-pref-genre") || "Bollywood";
-      const prefLang = localStorage.getItem("musick-pref-lang") || "Hindi";
-      const prefArtists = localStorage.getItem("musick-pref-artists") || "";
-      return getRecommendations({
-        artistsCsv: prefArtists,
-        genresCsv: prefGenre,
-        languagesCsv: prefLang,
-      });
-    },
-    enabled: !!user,
-    staleTime: 15 * 60 * 1000,
-  });
-
-  const handleManualAiRefresh = async () => {
-    const fresh = await fetchAiRecommendations({
-      userId: user?.id,
-      mood: activeMood,
-      genre: activeGenre,
-      forceRefresh: true,
-    });
-    if (fresh.rateLimited) {
-      toast("Please wait a moment before refreshing AI picks again");
-    } else {
-      queryClient.setQueryData(aiQueryKey, fresh);
-      toast.success("Refreshed your recommendations");
-    }
-  };
-
-  const handleNotInterested = async (
-    e: React.MouseEvent,
-    song: Song
-  ) => {
+  const handleNotInterested = async (e: React.MouseEvent, song: Song) => {
     e.stopPropagation();
-    await markSongNotInterested(song, user?.id);
-    await logUserEvent(user?.id, "track_hidden", song.title, song.artist);
-    removeSongFromAiCache(song.videoId, user?.id, activeMood, activeGenre);
-    queryClient.setQueryData<AiRecommendationResult>(aiQueryKey, (old) => {
-      if (!old) return old;
-      return {
-        ...old,
-        songs: old.songs.filter((s) => s.videoId !== song.videoId),
-      };
-    });
+    await markSongNotInterested(song);
+    logUserEvent("track_hidden", song.title, song.artist);
     queryClient.setQueryData<HomeRecommendationsResponse>(
-      ["home-music-engine", user?.id || "guest", seedArtists.map((a) => a.artist_name).join(",")],
+      engineQueryKey,
       (old) => {
         if (!old) return old;
         return {
+          ...old,
           madeForYou: old.madeForYou.filter((s) => s.videoId !== song.videoId),
           becauseYouLiked: old.becauseYouLiked.map((g) => ({
             ...g,
             tracks: g.tracks.filter((s) => s.videoId !== song.videoId),
           })),
-          genreMixes: old.genreMixes.map((m) => ({
-            ...m,
-            tracks: m.tracks.filter((s) => s.videoId !== song.videoId),
-          })),
         };
       }
     );
     setDislikedRevision((r) => r + 1);
-    toast.success(`Excluded "${song.title}" from future recommendations`);
+    toast.success(`Hidden "${song.title}" from future suggestions`);
   };
 
   const handlePlaySong = (song: Song, queue?: Song[]) => {
@@ -312,19 +258,28 @@ export const Home: React.FC = () => {
     }
   };
 
-  // Time-based greeting
   const hour = new Date().getHours();
   const greeting =
     hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const firstName = user?.firstName || user?.user_metadata?.first_name || "";
 
-  const spotlightSong = currentSong || aiSongs[0] || popularSongs[0] || recentlyPlayed[0] || null;
+  const spotlightSong =
+    currentSong ||
+    recentlyPlayed[0] ||
+    madeForYouSongs[0] ||
+    likedList[0] ||
+    null;
   const spotlightArt = spotlightSong
     ? getOptimizedImageUrl(spotlightSong.thumbnail, "md")
     : "";
-  const isSpotlightPlaying = !!(spotlightSong && currentSong?.videoId === spotlightSong.videoId && isPlaying);
+  const isSpotlightPlaying = !!(
+    spotlightSong &&
+    currentSong?.videoId === spotlightSong.videoId &&
+    isPlaying
+  );
 
   const handleSurpriseMe = () => {
-    const pool = [...aiSongs, ...popularSongs];
+    const pool = [...madeForYouSongs, ...artistShelves.flatMap((s) => s.tracks)];
     if (pool.length === 0) return;
     const idx = Math.floor(Math.random() * pool.length);
     const chosen = pool[idx];
@@ -349,7 +304,6 @@ export const Home: React.FC = () => {
             "inset 0 1px 0 rgba(255,255,255,0.10), 0 24px 64px rgba(0,0,0,0.65)",
         }}
       >
-        {/* Dynamic Blurred Artwork Backdrop */}
         {spotlightArt && (
           <div
             aria-hidden="true"
@@ -363,17 +317,6 @@ export const Home: React.FC = () => {
             <div className="absolute inset-0 bg-gradient-to-r from-black/95 via-black/80 to-black/55" />
           </div>
         )}
-
-        {/* Ambient accent orb */}
-        <div
-          aria-hidden="true"
-          className="absolute -top-16 -right-16 w-72 h-72 rounded-full pointer-events-none"
-          style={{
-            background:
-              "radial-gradient(circle, rgba(var(--accent-rgb),0.22) 0%, transparent 70%)",
-            filter: "blur(45px)",
-          }}
-        />
 
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
           <div className="flex flex-col gap-4 text-left max-w-xl">
@@ -390,16 +333,11 @@ export const Home: React.FC = () => {
                   className="w-1.5 h-1.5 rounded-full animate-pulse"
                   style={{ background: "var(--accent)" }}
                 />
-                {currentSong ? "Live Session Active" : "AI-Curated For Your Taste"}
+                {currentSong ? "Live Session Active" : "Tailored To Your Artists"}
               </div>
               {activeMood && (
                 <span className="px-3 py-1.5 rounded-full text-xs font-medium bg-white/10 text-white/85 border border-white/10">
                   Mood: {activeMood}
-                </span>
-              )}
-              {activeGenre && (
-                <span className="px-3 py-1.5 rounded-full text-xs font-medium bg-white/10 text-white/85 border border-white/10">
-                  Genre: {activeGenre}
                 </span>
               )}
             </div>
@@ -409,7 +347,8 @@ export const Home: React.FC = () => {
                 className="font-bold text-white leading-[1.08] tracking-tight font-display"
                 style={{ fontSize: "clamp(28px, 4.2vw, 46px)" }}
               >
-                {greeting},
+                {greeting}
+                {firstName ? `, ${firstName}` : ""},
               </h1>
               <h2
                 className="font-bold leading-[1.1] tracking-tight font-display text-gradient"
@@ -420,7 +359,7 @@ export const Home: React.FC = () => {
             </div>
 
             <p className="text-sm md:text-base text-white/65 max-w-md leading-relaxed">
-              Verified tracks matched to your listening patterns, mood, and favorite artists—ready in one tap.
+              Your personal mix of artists, albums, and listening history—no clutter.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -429,26 +368,26 @@ export const Home: React.FC = () => {
                 whileTap={{ scale: 0.97 }}
                 onClick={() => {
                   const first =
-                    aiSongs[0] ||
-                    popularSongs[0] ||
+                    madeForYouSongs[0] ||
                     recentlyPlayed[0] ||
                     likedList[0];
                   if (first) {
                     const queueList =
-                      aiSongs.length > 1
-                        ? aiSongs.slice(1)
-                        : popularSongs.slice(1);
+                      madeForYouSongs.length > 1
+                        ? madeForYouSongs.slice(1)
+                        : recentlyPlayed.slice(1);
                     handlePlaySong(first, queueList);
                   }
                 }}
                 className="inline-flex items-center gap-2.5 px-6 py-3 rounded-full text-sm font-bold text-black transition-all font-inter cursor-pointer"
                 style={{
                   background: "var(--accent)",
-                  boxShadow: "0 0 28px var(--accent-glow-strong), 0 8px 20px rgba(0,0,0,0.4)",
+                  boxShadow:
+                    "0 0 28px var(--accent-glow-strong), 0 8px 20px rgba(0,0,0,0.4)",
                 }}
               >
                 <Play className="w-4 h-4 fill-current" />
-                Play Recommendations
+                Play Your Mix
               </motion.button>
 
               <motion.button
@@ -467,15 +406,16 @@ export const Home: React.FC = () => {
           <div
             onClick={() => {
               if (spotlightSong) {
-                handlePlaySong(spotlightSong, aiSongs.slice(1));
+                handlePlaySong(spotlightSong, madeForYouSongs.slice(1));
               }
             }}
             className="flex-shrink-0 p-4 sm:p-5 rounded-2xl flex items-center gap-4 cursor-pointer group transition-all hover:border-white/25 lg:w-[320px]"
             style={{
-              background: "rgba(12,12,14,0.72)",
+              background: "rgba(18,18,20,0.78)",
               backdropFilter: "blur(24px)",
               border: "1px solid rgba(255,255,255,0.10)",
-              boxShadow: "inset 0 1px 0 rgba(255,255,255,0.08), 0 16px 40px rgba(0,0,0,0.5)",
+              boxShadow:
+                "inset 0 1px 0 rgba(255,255,255,0.08), 0 16px 40px rgba(0,0,0,0.5)",
             }}
           >
             <div className="relative w-20 h-20 rounded-xl overflow-hidden flex-shrink-0 bg-white/5 shadow-lg">
@@ -511,13 +451,13 @@ export const Home: React.FC = () => {
                 className="text-[10px] font-bold uppercase tracking-[0.14em]"
                 style={{ color: "var(--accent)" }}
               >
-                {currentSong ? "Now Playing" : "Featured Pick"}
+                {currentSong ? "Now Playing" : "Ready To Play"}
               </span>
               <span className="text-sm font-bold text-white truncate">
-                {spotlightSong?.title || "Curating your mix..."}
+                {spotlightSong?.title || "Loading your music..."}
               </span>
               <span className="text-xs text-white/65 truncate">
-                {spotlightSong?.artist || "Musick AI Radio"}
+                {spotlightSong?.artist || seedArtists[0]?.artist_name || "Musick"}
               </span>
               <div className="pt-1 opacity-85">
                 <HeroWaveform />
@@ -527,12 +467,42 @@ export const Home: React.FC = () => {
         </div>
       </motion.section>
 
-      {/* ── Quick-Pick Grid (Top 6 Seed Artists) ──────── */}
+      {/* ── Continue Listening ────────────────────────── */}
+      {recentlyPlayed.length > 0 && (
+        <section>
+          <SectionHeader
+            icon={<Clock className="w-4 h-4" />}
+            title="Continue Listening"
+          />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {recentlyPlayed.slice(0, 6).map((song, i) => (
+              <motion.div
+                key={song.videoId}
+                custom={i}
+                initial="hidden"
+                animate="visible"
+                variants={cardVariants}
+                className="rounded-xl bg-[#181818]/75 border border-white/[0.05]"
+              >
+                <CompactTrackRow
+                  song={song}
+                  index={i}
+                  onClick={() =>
+                    handlePlaySong(song, recentlyPlayed.slice(i + 1))
+                  }
+                />
+              </motion.div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* ── Your Artists (Quick-Pick 2x3 + Photos) ────── */}
       {seedArtists.length > 0 && (
         <section>
           <SectionHeader
-            icon={<Sparkles className="w-4 h-4" />}
-            title="Your Taste Seeds"
+            icon={<Mic2 className="w-4 h-4" />}
+            title="Your Artists"
             rightSlot={
               <button
                 type="button"
@@ -548,13 +518,17 @@ export const Home: React.FC = () => {
               <button
                 key={artist.artist_name}
                 type="button"
-                onClick={() => navigate(`/search?q=${encodeURIComponent(artist.artist_name)}`)}
+                onClick={() =>
+                  navigate(`/search?q=${encodeURIComponent(artist.artist_name)}`)
+                }
                 className="group flex items-center gap-3 rounded-xl bg-[#181818]/90 hover:bg-white/10 border border-white/[0.07] overflow-hidden pr-3 text-left transition-all cursor-pointer"
               >
                 <img
                   src={
                     getOptimizedImageUrl(artist.artist_image, "sm") ||
-                    `https://ui-avatars.com/api/?name=${encodeURIComponent(artist.artist_name)}&size=128&background=181818&color=1DB954&bold=true`
+                    `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                      artist.artist_name
+                    )}&size=128&background=181818&color=1DB954&bold=true`
                   }
                   alt={artist.artist_name}
                   className="w-14 h-14 object-cover flex-shrink-0 bg-[#121212]"
@@ -573,8 +547,44 @@ export const Home: React.FC = () => {
         </section>
       )}
 
-      {/* ── Shelf 1: Made For You (Music Engine) ──────── */}
-      {(engineLoading || (homeEngineData?.madeForYou?.length || 0) > 0) && (
+      {/* ── Albums From Your Artists ──────────────────── */}
+      {(engineLoading || artistAlbums.length > 0) && (
+        <section>
+          <SectionHeader
+            icon={<Disc className="w-4 h-4" />}
+            title="Albums For You"
+          />
+          {engineLoading ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
+              <SkeletonLoader variant="card" count={5} />
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
+              {artistAlbums.slice(0, 10).map((album, i) => (
+                <motion.div
+                  key={album.id}
+                  custom={i}
+                  initial="hidden"
+                  animate="visible"
+                  variants={cardVariants}
+                >
+                  <GlassCard
+                    title={album.title}
+                    subtitle={
+                      album.year ? `${album.artist} • ${album.year}` : album.artist
+                    }
+                    imageUrl={album.thumbnail}
+                    onClick={() => navigate(`/playlist/album-${album.id}`)}
+                  />
+                </motion.div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ── Made For You (Personalized From Your Artists) ── */}
+      {(engineLoading || madeForYouSongs.length > 0) && (
         <section>
           <SectionHeader
             icon={<Sparkles className="w-4 h-4" />}
@@ -586,7 +596,7 @@ export const Home: React.FC = () => {
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-              {(homeEngineData?.madeForYou || []).slice(0, 10).map((song, i) => (
+              {madeForYouSongs.slice(0, 10).map((song, i) => (
                 <motion.div
                   key={song.videoId}
                   custom={i}
@@ -612,7 +622,7 @@ export const Home: React.FC = () => {
                       </button>
                     }
                     onClick={() =>
-                      handlePlaySong(song, (homeEngineData?.madeForYou || []).slice(i + 1))
+                      handlePlaySong(song, madeForYouSongs.slice(i + 1))
                     }
                   />
                 </motion.div>
@@ -622,8 +632,8 @@ export const Home: React.FC = () => {
         </section>
       )}
 
-      {/* ── Shelf 2 & 3: Because You Selected [Artist] ── */}
-      {(homeEngineData?.becauseYouLiked || []).map((shelf) => (
+      {/* ── Because You Selected [Artist Name] ────────── */}
+      {artistShelves.map((shelf) => (
         <section key={shelf.artist}>
           <SectionHeader
             icon={<Sparkles className="w-4 h-4" />}
@@ -663,119 +673,100 @@ export const Home: React.FC = () => {
         </section>
       ))}
 
-      {/* ── AI Personalized Suggestions ────────────────── */}
+      {/* ── Your Playlists (Create, Share, Import) ────── */}
       <section>
         <SectionHeader
-          icon={<Sparkles className="w-4 h-4" />}
-          title={
-            activeMood || activeGenre
-              ? `Recommended For ${[activeMood, activeGenre].filter(Boolean).join(" • ")}`
-              : "Picked For You"
-          }
+          icon={<Disc className="w-4 h-4" />}
+          title="Your Playlists"
           rightSlot={
-            <div className="flex items-center gap-3">
-              {aiRefreshing && aiSongs.length > 0 && (
-                <span className="text-xs text-white/65 flex items-center gap-1.5">
-                  <RefreshCw className="w-3 h-3 animate-spin" />
-                  Refreshing...
-                </span>
-              )}
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={handleManualAiRefresh}
-                disabled={aiRefreshing}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-white/80 hover:text-white bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 transition-colors disabled:opacity-40 cursor-pointer"
-                title="Refresh AI recommendations"
+                onClick={() => setShowImportPlaylist(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#181818] hover:bg-white/10 text-white/85 border border-white/10 transition-colors cursor-pointer"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${aiRefreshing ? "animate-spin" : ""}`} />
-                Refresh
+                <Download className="w-3.5 h-3.5 text-[#1DB954]" />
+                Import Code
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCreatePlaylist(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#1DB954] text-black hover:scale-[1.02] transition-transform cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                New Playlist
               </button>
             </div>
           }
         />
-
-        {/* Genre filter pills feeding AI context */}
-        <div className="flex flex-wrap gap-2 mb-5">
-          {GENRE_FILTERS.map((genre) => {
-            const isSelected = activeGenre === genre;
-            return (
-              <button
-                key={genre}
-                type="button"
-                onClick={() => setActiveGenre(isSelected ? null : genre)}
-                className="px-4 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer"
-                style={
-                  isSelected
-                    ? {
-                        background: "var(--accent)",
-                        color: "#000",
-                        boxShadow: "0 0 18px var(--accent-glow)",
-                      }
-                    : {
-                        background: "rgba(255,255,255,0.05)",
-                        color: "rgba(255,255,255,0.78)",
-                        border: "1px solid rgba(255,255,255,0.10)",
-                      }
-                }
-              >
-                {genre}
-              </button>
-            );
-          })}
-        </div>
-
-        {aiLoading && aiSongs.length === 0 ? (
+        {playlists.length > 0 ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-            <SkeletonLoader variant="card" count={5} />
-          </div>
-        ) : aiSongs.length > 0 ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-            {aiSongs.map((song, i) => (
+            {playlists.map((playlist, i) => (
               <motion.div
-                key={song.videoId}
+                key={playlist.id}
                 custom={i}
                 initial="hidden"
                 animate="visible"
                 variants={cardVariants}
               >
                 <GlassCard
-                  title={song.title}
-                  subtitle={song.artist}
-                  subtitleSecondary={song.reason}
-                  imageUrl={song.thumbnail}
-                  song={song}
+                  title={playlist.name}
+                  subtitle={`${playlist.songs?.length || 0} songs`}
+                  onClick={() => navigate(`/playlist/${playlist.id}`)}
                   actionSlot={
                     <button
                       type="button"
-                      onClick={(e) => handleNotInterested(e, song)}
-                      title="Not interested"
-                      aria-label={`Not interested in ${song.title}`}
-                      className="p-2 rounded-full bg-black/60 backdrop-blur-sm text-white/70 hover:text-red-400 hover:bg-black/80 transition-colors shadow-lg"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const code = getShareCode(playlist.id);
+                        setSharePlaylistTarget({
+                          name: playlist.name,
+                          code,
+                          count: playlist.songs?.length || 0,
+                        });
+                      }}
+                      title="Share playlist code"
+                      aria-label={`Share ${playlist.name}`}
+                      className="p-2 rounded-full bg-black/65 backdrop-blur-md text-white/80 hover:text-[#1DB954] border border-white/10 transition-colors shadow-lg"
                     >
-                      <ThumbsDown className="w-4 h-4" />
+                      <Share2 className="w-4 h-4" />
                     </button>
                   }
-                  onClick={() => handlePlaySong(song, aiSongs.slice(i + 1))}
+                  imageUrl={
+                    playlist.songs && playlist.songs.length > 0
+                      ? playlist.songs[0].thumbnail
+                      : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=250&q=75&auto=format&fit=crop"
+                  }
                 />
               </motion.div>
             ))}
           </div>
         ) : (
-          <div className="text-sm text-white/40 py-6 flex items-center gap-3">
-            <span>No new suggestions left for this filter.</span>
-            <button
-              type="button"
-              onClick={() => refetchAi()}
-              className="text-xs font-semibold underline"
-              style={{ color: "var(--accent)" }}
-            >
-              Try again
-            </button>
+          <div className="rounded-2xl bg-[#181818]/60 border border-white/[0.06] p-6 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <p className="text-sm text-white/65">
+              Create your own playlist or import one from a friend using their alphanumeric code.
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowImportPlaylist(true)}
+                className="px-4 py-2 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/15 text-white cursor-pointer"
+              >
+                Import Code
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCreatePlaylist(true)}
+                className="px-4 py-2 rounded-full text-xs font-bold bg-[#1DB954] text-black cursor-pointer"
+              >
+                Create Playlist
+              </button>
+            </div>
           </div>
         )}
       </section>
 
-      {/* ── Mood Pills ─────────────────────────────────── */}
+      {/* ── Mood Pills ────────────────────────────────── */}
       <section>
         <SectionHeader
           icon={<Sparkles className="w-4 h-4" />}
@@ -812,7 +803,7 @@ export const Home: React.FC = () => {
         </div>
       </section>
 
-      {/* ── Mood Recommendations ───────────────────────── */}
+      {/* ── Mood Soundtracks ──────────────────────────── */}
       {activeMood && (
         <section>
           <SectionHeader
@@ -844,26 +835,26 @@ export const Home: React.FC = () => {
               ))}
             </div>
           ) : (
-            <div className="text-sm text-white/30 py-4">
+            <div className="text-sm text-white/40 py-4">
               No tracks found for this mood.
             </div>
           )}
         </section>
       )}
 
-      {/* ── Popular Songs ──────────────────────────────── */}
-      <section>
-        <SectionHeader
-          icon={<TrendingUp className="w-4 h-4" />}
-          title="Popular Songs"
-        />
-        {popularLoading ? (
+      {/* ── Liked Songs ───────────────────────────────── */}
+      {likedList.length > 0 && (
+        <section>
+          <SectionHeader
+            icon={
+              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="currentColor">
+                <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+              </svg>
+            }
+            title="Liked Songs"
+          />
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-            <SkeletonLoader variant="card" count={10} />
-          </div>
-        ) : popularSongs.length > 0 ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-            {popularSongs.slice(0, 10).map((song, i) => (
+            {likedList.slice(0, 10).map((song, i) => (
               <motion.div
                 key={song.videoId}
                 custom={i}
@@ -876,321 +867,40 @@ export const Home: React.FC = () => {
                   subtitle={song.artist}
                   imageUrl={song.thumbnail}
                   song={song}
-                  onClick={() =>
-                    handlePlaySong(song, popularSongs.slice(i + 1))
-                  }
+                  onClick={() => handlePlaySong(song, likedList.slice(i + 1))}
                 />
               </motion.div>
             ))}
           </div>
-        ) : (
-          <div className="text-sm text-white/30 py-4">
-            No popular songs found.
-          </div>
-        )}
-      </section>
-
-      {/* ── Not signed in ──────────────────────────────── */}
-      {!user && (
-        <motion.div
-          initial={{ opacity: 0, scale: 0.97 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="rounded-3xl p-8 md:p-10 flex flex-col items-center text-center gap-5"
-          style={{
-            background: "rgba(255,255,255,0.02)",
-            border: "1px solid rgba(255,255,255,0.06)",
-          }}
-        >
-          <div
-            className="w-16 h-16 rounded-2xl flex items-center justify-center"
-            style={{ background: "rgba(var(--accent-rgb),0.10)" }}
-          >
-            <svg width="28" height="28" viewBox="0 0 48 48" fill="none">
-              <circle
-                cx="24"
-                cy="24"
-                r="22"
-                stroke="var(--accent)"
-                strokeWidth="1.5"
-                strokeOpacity="0.4"
-              />
-              <circle cx="24" cy="24" r="4" fill="var(--accent)" />
-            </svg>
-          </div>
-          <div>
-            <h2 className="text-xl font-bold text-white mb-2">
-              Unlock Your Music
-            </h2>
-            <p className="text-sm text-white/65 max-w-xs">
-              Sign in to access your playlists, liked songs, and listening
-              history.
-            </p>
-          </div>
-          <motion.button
-            whileHover={{ scale: 1.03 }}
-            whileTap={{ scale: 0.97 }}
-            onClick={() => navigate("/login")}
-            className="flex items-center gap-2.5 px-7 py-3 rounded-full text-sm font-bold text-black"
-            style={{ background: "var(--accent)" }}
-          >
-            <LogIn className="w-4 h-4" />
-            Sign in
-          </motion.button>
-        </motion.div>
+        </section>
       )}
 
-      {/* ── Signed in content ──────────────────────────── */}
-      {user && (
-        <>
-          {/* Continue Listening */}
-          {recentlyPlayed.length > 0 && (
-            <section>
-              <SectionHeader
-                icon={<TrendingUp className="w-4 h-4" />}
-                title="Continue Listening"
-              />
-              <div className="flex flex-col gap-1">
-                {recentlyPlayed.slice(0, 6).map((song, i) => (
-                  <motion.div
-                    key={song.videoId}
-                    custom={i}
-                    initial="hidden"
-                    animate="visible"
-                    variants={cardVariants}
-                  >
-                    <CompactTrackRow
-                      song={song}
-                      index={i}
-                      onClick={() =>
-                        handlePlaySong(song, recentlyPlayed.slice(i + 1))
-                      }
-                    />
-                  </motion.div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Personalized Recommended Artists */}
-          {discoveryData?.artists && discoveryData.artists.length > 0 && (
-            <section>
-              <SectionHeader
-                icon={<Sparkles className="w-4 h-4" />}
-                title="Similar Artists"
-              />
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-6 justify-items-center">
-                {discoveryData.artists.map((artist, i) => (
-                  <motion.div
-                    key={artist.id}
-                    custom={i}
-                    initial="hidden"
-                    animate="visible"
-                    variants={cardVariants}
-                    whileHover={{ scale: 1.05 }}
-                    className="flex flex-col items-center text-center cursor-pointer group gap-3"
-                    onClick={() =>
-                      navigate(`/search?q=${encodeURIComponent(artist.name)}`)
-                    }
-                  >
-                    <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden relative shadow-md border border-white/5">
-                      <img
-                        src={
-                          getOptimizedImageUrl(artist.thumbnail, "sm") ||
-                          `https://ui-avatars.com/api/?name=${encodeURIComponent(artist.name)}&size=128&background=1a1a2e&color=fff&bold=true`
-                        }
-                        alt={artist.name}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                        loading="lazy"
-                        decoding="async"
-                        onError={(e) => {
-                          const t = e.currentTarget;
-                          t.onerror = null;
-                          t.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(artist.name)}&size=128&background=1a1a2e&color=fff&bold=true`;
-                        }}
-                      />
-                    </div>
-                    <div className="flex flex-col items-center min-w-0">
-                      <span className="text-sm font-bold text-white truncate max-w-full group-hover:text-accent transition-colors">
-                        {artist.name}
-                      </span>
-                      <span className="text-[10px] uppercase text-white/30 font-semibold tracking-wider mt-0.5">
-                        Artist
-                      </span>
-                    </div>
-                  </motion.div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Personalized Recommended Playlists */}
-          {discoveryData?.playlists &&
-            discoveryData.playlists.length > 0 && (
-              <section>
-                <SectionHeader
-                  icon={
-                    <svg
-                      viewBox="0 0 24 24"
-                      className="w-4 h-4"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    >
-                      <path d="M9 18V5l12-2v13" />
-                      <circle cx="6" cy="18" r="3" />
-                      <circle cx="18" cy="16" r="3" />
-                    </svg>
-                  }
-                  title={`Trending In ${discoveryData.metadata?.trendingGenre || "Your Genre"}`}
-                />
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-                  {discoveryData.playlists.map((playlist, i) => (
-                    <motion.div
-                      key={playlist.id}
-                      custom={i}
-                      initial="hidden"
-                      animate="visible"
-                      variants={cardVariants}
-                      whileHover={{ y: -6 }}
-                      className="rounded-[24px] p-4 cursor-pointer flex flex-col gap-3 group transition-all"
-                      style={{
-                        background: "rgba(255,255,255,0.02)",
-                        border: "1px solid rgba(255,255,255,0.05)",
-                      }}
-                      onClick={() => navigate(`/playlist/${playlist.id}`)}
-                    >
-                      <div className="aspect-square rounded-2xl overflow-hidden relative shadow-lg">
-                        <img
-                          src={getOptimizedImageUrl(playlist.thumbnail, "md")}
-                          alt={playlist.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                          loading="lazy"
-                          decoding="async"
-                          onError={(e) => {
-                            e.currentTarget.src =
-                              "https://ui-avatars.com/api/?name=Playlist&size=128";
-                          }}
-                        />
-                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                          <div className="w-10 h-10 rounded-full bg-accent flex items-center justify-center text-black shadow-lg">
-                            <Play className="w-4 h-4 fill-current ml-0.5" />
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex flex-col min-w-0 text-left">
-                        <h4 className="text-sm font-bold text-white truncate leading-tight group-hover:text-accent transition-colors">
-                          {playlist.title}
-                        </h4>
-                        <p className="text-xs text-white/40 truncate mt-1">
-                          By {playlist.author} • {playlist.videoCount}
-                        </p>
-                      </div>
-                    </motion.div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-          {/* Liked Songs */}
-          {likedList.length > 0 && (
-            <section>
-              <SectionHeader
-                icon={
-                  <svg
-                    viewBox="0 0 24 24"
-                    className="w-4 h-4"
-                    fill="currentColor"
-                  >
-                    <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
-                  </svg>
-                }
-                title="Liked Songs"
-              />
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-                {likedList.slice(0, 10).map((song, i) => (
-                  <motion.div
-                    key={song.videoId}
-                    custom={i}
-                    initial="hidden"
-                    animate="visible"
-                    variants={cardVariants}
-                  >
-                    <GlassCard
-                      title={song.title}
-                      subtitle={song.artist}
-                      imageUrl={song.thumbnail}
-                      song={song}
-                      onClick={() =>
-                        handlePlaySong(song, likedList.slice(i + 1))
-                      }
-                    />
-                  </motion.div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Playlists */}
-          {playlists.length > 0 && (
-            <section>
-              <SectionHeader
-                icon={
-                  <svg
-                    viewBox="0 0 24 24"
-                    className="w-4 h-4"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  >
-                    <path d="M9 18V5l12-2v13" />
-                    <circle cx="6" cy="18" r="3" />
-                    <circle cx="18" cy="16" r="3" />
-                  </svg>
-                }
-                title="Your Playlists"
-              />
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-                {playlists.map((playlist, i) => (
-                  <motion.div
-                    key={playlist.id}
-                    custom={i}
-                    initial="hidden"
-                    animate="visible"
-                    variants={cardVariants}
-                  >
-                    <GlassCard
-                      title={playlist.name}
-                      subtitle={`${playlist.songs?.length || 0} songs`}
-                      onClick={() => navigate(`/playlist/${playlist.id}`)}
-                      imageUrl={
-                        playlist.songs && playlist.songs.length > 0
-                          ? playlist.songs[0].thumbnail
-                          : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=250&q=75&auto=format&fit=crop"
-                      }
-                    />
-                  </motion.div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Empty state */}
-          {recentlyPlayed.length === 0 &&
-            likedList.length === 0 &&
-            playlists.length === 0 && (
-              <div
-                className="rounded-3xl p-10 text-center"
-                style={{
-                  background: "rgba(255,255,255,0.02)",
-                  border: "1px solid rgba(255,255,255,0.05)",
-                }}
-              >
-                <p className="text-white/30 text-sm">
-                  Search for a song to start your journey →
-                </p>
-              </div>
-            )}
-        </>
+      {showCreatePlaylist && (
+        <Suspense fallback={null}>
+          <CreatePlaylistModal
+            isOpen={showCreatePlaylist}
+            onClose={() => setShowCreatePlaylist(false)}
+          />
+        </Suspense>
+      )}
+      {showImportPlaylist && (
+        <Suspense fallback={null}>
+          <ImportPlaylistModal
+            isOpen={showImportPlaylist}
+            onClose={() => setShowImportPlaylist(false)}
+          />
+        </Suspense>
+      )}
+      {sharePlaylistTarget && (
+        <Suspense fallback={null}>
+          <PlaylistShareModal
+            isOpen={!!sharePlaylistTarget}
+            onClose={() => setSharePlaylistTarget(null)}
+            playlistName={sharePlaylistTarget.name}
+            shareCode={sharePlaylistTarget.code}
+            songCount={sharePlaylistTarget.count}
+          />
+        </Suspense>
       )}
     </div>
   );

@@ -1,19 +1,24 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, lazy, Suspense } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { usePlaylists } from "../hooks/usePlaylists";
 import { useLikedSongs } from "../hooks/useLikedSongs";
-import { useAuth } from "../hooks/useAuth";
 import { GlassCard } from "../components/GlassCard";
 import { usePlayerStore, type Song } from "../store/usePlayerStore";
-import { Heart, Play, Music, Disc, Mic2, TrendingUp, ListMusic, LogIn, ArrowLeft, Clock, Trash2, RotateCcw } from "lucide-react";
+import { Heart, Play, Music, Disc, Mic2, TrendingUp, ListMusic, ArrowLeft, Clock, Trash2, RotateCcw, Plus, Download, Share2 } from "lucide-react";
+
+const CreatePlaylistModal = lazy(() =>
+  import("../components/CreatePlaylistModal").then((m) => ({ default: m.CreatePlaylistModal }))
+);
+const ImportPlaylistModal = lazy(() =>
+  import("../components/ImportPlaylistModal").then((m) => ({ default: m.ImportPlaylistModal }))
+);
+const PlaylistShareModal = lazy(() =>
+  import("../components/PlaylistShareModal").then((m) => ({ default: m.PlaylistShareModal }))
+);
 import { CompactTrackRow } from "../components/CompactTrackRow";
 import toast from "react-hot-toast";
 import {
-  fetchRecentHistory,
-  fetchMostPlayed,
-  deleteHistoryEntry,
-  clearAllHistory,
   guestFetchAll,
   guestDelete,
   guestClear,
@@ -31,10 +36,12 @@ const cardVariants = {
 
 export const Library: React.FC = () => {
   const navigate = useNavigate();
-  const { user } = useAuth();
-  const { playlists } = usePlaylists();
+  const { playlists, getShareCode } = usePlaylists();
   const { likedSongs } = useLikedSongs();
   const { setCurrentSong, setQueue } = usePlayerStore();
+  const [showCreatePlaylist, setShowCreatePlaylist] = useState(false);
+  const [showImportPlaylist, setShowImportPlaylist] = useState(false);
+  const [shareTarget, setShareTarget] = useState<{ name: string; code: string; count: number } | null>(null);
 
   const [likedYtPlaylists, setLikedYtPlaylists] = useState<any[]>([]);
   const [artistsList, setArtistsList] = useState<any[]>([]);
@@ -50,15 +57,12 @@ export const Library: React.FC = () => {
 
   // Fetch local storage liked playlists
   useEffect(() => {
-    if (!user) return;
     const liked = JSON.parse(localStorage.getItem("musick-liked-yt-playlists") || "[]");
     setLikedYtPlaylists(liked);
-  }, [user]);
+  }, []);
 
-  // Fetch library data from localStorage (artists, albums, top_tracks have no DB table)
+  // Fetch library data from localStorage
   useEffect(() => {
-    if (!user) return;
-
     const loadLocalLibraryData = () => {
       try {
         // Helper: generate avatar for artists without an image
@@ -131,7 +135,7 @@ export const Library: React.FC = () => {
     };
 
     loadLocalLibraryData();
-  }, [user]);
+  }, []);
 
   const likedList = Object.values(likedSongs);
   const likedCount = likedList.length;
@@ -145,41 +149,6 @@ export const Library: React.FC = () => {
     { key: "artists", icon: Mic2, label: "Artists", count: `${artistsList.length} artists`, color: "#E89CB0" },
     { key: "history", icon: Clock, label: "History", count: `${recentHistory.length} plays`, color: "#a78bfa" },
   ];
-
-  if (!user) {
-    return (
-      <div className="flex flex-col gap-8 pb-6">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.97 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="flex flex-col items-center text-center gap-6 py-16"
-        >
-          <div
-            className="w-20 h-20 rounded-2xl flex items-center justify-center"
-            style={{ background: "rgba(var(--accent-rgb),0.08)", border: "1px solid rgba(var(--accent-rgb),0.15)" }}
-          >
-            <Music className="w-9 h-9" style={{ color: "var(--accent)" }} />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold text-white mb-2 font-outfit">Your Music Library</h1>
-            <p className="text-sm text-white/40 max-w-xs">
-              Sign in to access your playlists, liked songs, albums, and artists.
-            </p>
-          </div>
-          <motion.button
-            whileHover={{ scale: 1.03 }}
-            whileTap={{ scale: 0.97 }}
-            onClick={() => navigate("/login")}
-            className="flex items-center gap-2.5 px-7 py-3 rounded-full text-sm font-bold text-black font-inter"
-            style={{ background: "var(--accent)" }}
-          >
-            <LogIn className="w-4 h-4" />
-            Sign in
-          </motion.button>
-        </motion.div>
-      </div>
-    );
-  }
 
   // Handle clicking items in the "Your Collection" grid
   const handleItemClick = (key: string) => {
@@ -204,40 +173,24 @@ export const Library: React.FC = () => {
     }
   };
 
-  // Load listening history (Supabase or guest localStorage)
+  // Load listening history from localStorage
   const loadHistory = useCallback(async () => {
     setHistoryLoading(true);
     setHistoryError("");
     try {
-      if (user) {
-        const [recentRes, mostRes] = await Promise.all([
-          fetchRecentHistory(user.id, 50),
-          fetchMostPlayed(user.id, 20),
-        ]);
-        if (recentRes.error) throw new Error(recentRes.error);
-        if (mostRes.error) throw new Error(mostRes.error);
-        setRecentHistory(recentRes.data);
-        setMostPlayed(mostRes.data);
-      } else {
-        const all = guestFetchAll();
-        setRecentHistory([...all].sort((a, b) => new Date(b.listened_at).getTime() - new Date(a.listened_at).getTime()));
-        setMostPlayed([...all].sort((a, b) => b.play_count - a.play_count).slice(0, 20));
-      }
+      const all = guestFetchAll();
+      setRecentHistory([...all].sort((a, b) => new Date(b.listened_at).getTime() - new Date(a.listened_at).getTime()));
+      setMostPlayed([...all].sort((a, b) => b.play_count - a.play_count).slice(0, 20));
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       setHistoryError(msg);
     } finally {
       setHistoryLoading(false);
     }
-  }, [user]);
+  }, []);
 
   const handleDeleteHistoryEntry = async (entry: HistoryEntry) => {
-    if (user) {
-      const { error } = await deleteHistoryEntry(user.id, entry.song_id);
-      if (error) { toast.error("Failed to delete entry"); return; }
-    } else {
-      guestDelete(entry.song_id);
-    }
+    guestDelete(entry.song_id);
     setRecentHistory(prev => prev.filter(e => e.song_id !== entry.song_id));
     setMostPlayed(prev => prev.filter(e => e.song_id !== entry.song_id));
     toast.success("Removed from history");
@@ -245,12 +198,7 @@ export const Library: React.FC = () => {
 
   const handleClearHistory = async () => {
     if (!confirm("Clear your entire listening history?")) return;
-    if (user) {
-      const { error } = await clearAllHistory(user.id);
-      if (error) { toast.error("Failed to clear history"); return; }
-    } else {
-      guestClear();
-    }
+    guestClear();
     setRecentHistory([]);
     setMostPlayed([]);
     toast.success("Listening history cleared");
@@ -362,57 +310,91 @@ export const Library: React.FC = () => {
             </motion.div>
 
             {/* ── Playlists ──────────────────────────────────── */}
-            {(playlists.length > 0 || likedYtPlaylists.length > 0) && (
-              <section id="playlists-section">
-                <div className="flex items-center gap-2 mb-5">
+            <section id="playlists-section">
+              <div className="flex items-center justify-between gap-2 mb-5">
+                <div className="flex items-center gap-2">
                   <ListMusic className="w-4 h-4" style={{ color: "var(--accent)" }} />
                   <h2 className="text-lg font-bold text-white font-outfit">Your Playlists</h2>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
-                  {/* Custom Database Playlists */}
-                  {playlists.map((playlist, i) => (
-                    <motion.div
-                      key={playlist.id}
-                      custom={i}
-                      initial="hidden"
-                      animate="visible"
-                      variants={cardVariants}
-                    >
-                      <GlassCard
-                        title={playlist.name}
-                        subtitle={`${playlist.songs?.length || 0} songs`}
-                        onClick={() => navigate(`/playlist/${playlist.id}`)}
-                        imageUrl={
-                          playlist.songs && playlist.songs.length > 0
-                            ? playlist.songs[0].thumbnail
-                            : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?q=80&w=300&auto=format&fit=crop"
-                        }
-                      />
-                    </motion.div>
-                  ))}
-
-                  {/* Liked YouTube Playlists */}
-                  {likedYtPlaylists.map((playlist, i) => (
-                    <motion.div
-                      key={playlist.id}
-                      custom={playlists.length + i}
-                      initial="hidden"
-                      animate="visible"
-                      variants={cardVariants}
-                    >
-                      <GlassCard
-                        title={playlist.title}
-                        subtitle={`${playlist.videoCount} • YouTube`}
-                        onClick={() => navigate(`/playlist/${playlist.id}`)}
-                        imageUrl={
-                          playlist.thumbnail || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?q=80&w=300&auto=format&fit=crop"
-                        }
-                      />
-                    </motion.div>
-                  ))}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowImportPlaylist(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#181818] hover:bg-white/10 text-white/85 border border-white/10 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#1DB954]" />
+                    Import Code
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowCreatePlaylist(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#1DB954] text-black cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    New
+                  </button>
                 </div>
-              </section>
-            )}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-5">
+                {playlists.map((playlist, i) => (
+                  <motion.div
+                    key={playlist.id}
+                    custom={i}
+                    initial="hidden"
+                    animate="visible"
+                    variants={cardVariants}
+                  >
+                    <GlassCard
+                      title={playlist.name}
+                      subtitle={`${playlist.songs?.length || 0} songs`}
+                      onClick={() => navigate(`/playlist/${playlist.id}`)}
+                      actionSlot={
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setShareTarget({
+                              name: playlist.name,
+                              code: getShareCode(playlist.id),
+                              count: playlist.songs?.length || 0,
+                            });
+                          }}
+                          title="Share playlist code"
+                          aria-label={`Share ${playlist.name}`}
+                          className="p-2 rounded-full bg-black/65 backdrop-blur-md text-white/80 hover:text-[#1DB954] border border-white/10 transition-colors shadow-lg"
+                        >
+                          <Share2 className="w-4 h-4" />
+                        </button>
+                      }
+                      imageUrl={
+                        playlist.songs && playlist.songs.length > 0
+                          ? playlist.songs[0].thumbnail
+                          : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=250&q=75&auto=format&fit=crop"
+                      }
+                    />
+                  </motion.div>
+                ))}
+
+                {likedYtPlaylists.map((playlist, i) => (
+                  <motion.div
+                    key={playlist.id}
+                    custom={playlists.length + i}
+                    initial="hidden"
+                    animate="visible"
+                    variants={cardVariants}
+                  >
+                    <GlassCard
+                      title={playlist.title}
+                      subtitle={`${playlist.videoCount}`}
+                      onClick={() => navigate(`/playlist/${playlist.id}`)}
+                      imageUrl={
+                        playlist.thumbnail || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=250&q=75&auto=format&fit=crop"
+                      }
+                    />
+                  </motion.div>
+                ))}
+              </div>
+            </section>
 
             {/* ── Library grid ───────────────────────────────── */}
             <section>
@@ -709,8 +691,8 @@ export const Library: React.FC = () => {
                 </button>
                 <div>
                   <h1 className="text-2xl font-bold text-white font-outfit">Listening History</h1>
-                  <p className="text-xs text-white/30 mt-0.5">
-                    {user ? "Synced to your account" : "Saved locally (sign in to sync)"}
+                  <p className="text-xs text-white/50 mt-0.5">
+                    Saved locally on this device
                   </p>
                 </div>
               </div>
@@ -858,6 +840,34 @@ export const Library: React.FC = () => {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {showCreatePlaylist && (
+        <Suspense fallback={null}>
+          <CreatePlaylistModal
+            isOpen={showCreatePlaylist}
+            onClose={() => setShowCreatePlaylist(false)}
+          />
+        </Suspense>
+      )}
+      {showImportPlaylist && (
+        <Suspense fallback={null}>
+          <ImportPlaylistModal
+            isOpen={showImportPlaylist}
+            onClose={() => setShowImportPlaylist(false)}
+          />
+        </Suspense>
+      )}
+      {shareTarget && (
+        <Suspense fallback={null}>
+          <PlaylistShareModal
+            isOpen={!!shareTarget}
+            onClose={() => setShareTarget(null)}
+            playlistName={shareTarget.name}
+            shareCode={shareTarget.code}
+            songCount={shareTarget.count}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

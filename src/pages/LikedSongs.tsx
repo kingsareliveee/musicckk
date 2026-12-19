@@ -6,7 +6,6 @@ import {
 } from "lucide-react";
 import { useLikedSongs } from "../hooks/useLikedSongs";
 import { usePlayerStore, type Song } from "../store/usePlayerStore";
-import { useAuth } from "../hooks/useAuth";
 import { CompactTrackRow } from "../components/CompactTrackRow";
 
 const cardVariants = {
@@ -20,7 +19,6 @@ const cardVariants = {
 
 export const LikedSongs: React.FC = () => {
   const navigate = useNavigate();
-  const { user } = useAuth();
   const { likedSongs } = useLikedSongs();
   const {
     currentSong,
@@ -59,15 +57,6 @@ export const LikedSongs: React.FC = () => {
     setQueue(shuffled.slice(1));
     if (!isShuffle) toggleShuffle();
   };
-
-  if (!user) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 text-center">
-        <Heart className="w-12 h-12" style={{ color: "rgba(255,255,255,0.15)" }} />
-        <p className="text-sm text-white/30">Sign in to see your liked songs</p>
-      </div>
-    );
-  }
 
   return (
     <div className="flex flex-col gap-8 pb-8">

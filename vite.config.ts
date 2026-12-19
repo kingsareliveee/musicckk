@@ -16,9 +16,6 @@ export default defineConfig({
           if (id.includes("framer-motion")) {
             return "motion-vendor";
           }
-          if (id.includes("@supabase")) {
-            return "supabase-vendor";
-          }
           if (id.includes("@tanstack/react-query")) {
             return "query-vendor";
           }

@@ -289,6 +289,79 @@ export async function getPlaylistById(id: string): Promise<{
 /**
  * Fetch songs belonging to an album.
  */
+export interface AlbumItem {
+  id: string;
+  title: string;
+  artist: string;
+  thumbnail: string;
+  year?: string;
+}
+
+export async function searchAlbums(
+  query: string,
+  limit = 6
+): Promise<AlbumItem[]> {
+  try {
+    const data = await fetchJson(
+      `/api/search/albums?query=${encodeURIComponent(query)}&limit=${limit}`
+    );
+    const results = extractResults(data) as Array<{
+      id?: string;
+      name?: string;
+      title?: string;
+      year?: string;
+      image?: JioImage[];
+      artists?: { primary?: Array<{ name?: string }> };
+    }>;
+    return results
+      .map((a) => ({
+        id: a.id || "",
+        title: a.name || a.title || "Album",
+        artist:
+          a.artists?.primary
+            ?.map((x) => x.name)
+            .filter(Boolean)
+            .join(", ") || query,
+        thumbnail: pickImage(a.image),
+        year: a.year || "",
+      }))
+      .filter((a) => a.id);
+  } catch {
+    return [];
+  }
+}
+
+export async function getAlbumById(albumId: string): Promise<{
+  id: string;
+  title: string;
+  artist: string;
+  thumbnail: string;
+  songs: Song[];
+} | null> {
+  if (!albumId) return null;
+  try {
+    const albumData = await fetchJson(`/api/albums?id=${encodeURIComponent(albumId)}`);
+    const payload = albumData as { data?: any };
+    const candidate = payload.data || albumData;
+    const songsRaw = Array.isArray(candidate?.songs)
+      ? candidate.songs
+      : Array.isArray(candidate?.list)
+      ? candidate.list
+      : [];
+    return {
+      id: candidate?.id || albumId,
+      title: candidate?.name || candidate?.title || "Album",
+      artist:
+        candidate?.artists?.primary?.map((a: any) => a.name).filter(Boolean).join(", ") ||
+        "Artist",
+      thumbnail: pickImage(candidate?.image),
+      songs: songsRaw.map(normalizeSong).filter((s: Song) => s.videoId),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function getAlbumSongs(albumName: string, artistName?: string): Promise<Song[]> {
   if (!albumName || !albumName.trim()) return [];
 

@@ -3,13 +3,13 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-route
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "react-hot-toast";
 import { MainLayout } from "./layouts/MainLayout";
-import { useAuth } from "./hooks/useAuth";
 import { AudioProvider } from "./components/AudioProvider";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { SkeletonLoader } from "./components/SkeletonLoader";
-import { GUEST_MODE_KEY } from "./utils/authErrors";
-import { fetchUserSeedArtists } from "./services/musicEngine";
+import { getLocalProfile, PROFILE_CHANGED_EVENT } from "./lib/localProfile";
+import { getLocalSeedArtists } from "./services/musicEngine";
+import { useAuth } from "./hooks/useAuth";
 
 // Route-level code splitting
 const Home = lazy(() => import("./pages/Home").then((m) => ({ default: m.Home })));
@@ -19,9 +19,6 @@ const LikedSongs = lazy(() => import("./pages/LikedSongs").then((m) => ({ defaul
 const PlaylistDetail = lazy(() => import("./pages/PlaylistDetail").then((m) => ({ default: m.PlaylistDetail })));
 const SongDetail = lazy(() => import("./pages/SongDetail").then((m) => ({ default: m.SongDetail })));
 const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
-const Login = lazy(() => import("./pages/Login").then((m) => ({ default: m.Login })));
-const Signup = lazy(() => import("./pages/Signup").then((m) => ({ default: m.Signup })));
-const ForgotPassword = lazy(() => import("./pages/ForgotPassword").then((m) => ({ default: m.ForgotPassword })));
 const Onboarding = lazy(() => import("./pages/Onboarding").then((m) => ({ default: m.Onboarding })));
 
 const queryClient = new QueryClient({
@@ -44,7 +41,7 @@ const PageSkeleton = () => (
   </div>
 );
 
-const AuthSkeleton = () => (
+const OnboardingSkeleton = () => (
   <div className="min-h-screen w-screen flex items-center justify-center bg-[#121212] px-4">
     <div className="w-full max-w-md flex flex-col gap-4">
       <div className="h-12 w-40 mx-auto rounded-xl skeleton" />
@@ -53,67 +50,28 @@ const AuthSkeleton = () => (
   </div>
 );
 
-function AppInner() {
-  const { user } = useAuth();
-  const location = useLocation();
-  const [isGuest, setIsGuest] = useState<boolean>(() => {
-    try {
-      return (
-        !!sessionStorage.getItem(GUEST_MODE_KEY) ||
-        !!localStorage.getItem(GUEST_MODE_KEY) ||
-        true // Anonymous/instant discovery enabled by default
-      );
-    } catch {
-      return true;
-    }
-  });
+function checkNeedsOnboarding(): boolean {
+  const profile = getLocalProfile();
+  const seeds = getLocalSeedArtists();
+  return !profile?.firstName || seeds.length < 3;
+}
 
-  const [needsOnboarding, setNeedsOnboarding] = useState(false);
+function AppInner() {
+  useAuth();
+  const location = useLocation();
+  const [needsOnboarding, setNeedsOnboarding] = useState<boolean>(() => checkNeedsOnboarding());
 
   useEffect(() => {
-    const syncGuest = () => {
-      try {
-        setIsGuest(!!sessionStorage.getItem(GUEST_MODE_KEY) || !!localStorage.getItem(GUEST_MODE_KEY));
-      } catch {
-        setIsGuest(true);
-      }
-    };
-    window.addEventListener("storage", syncGuest);
-    window.addEventListener("guest-mode-changed", syncGuest);
+    const sync = () => setNeedsOnboarding(checkNeedsOnboarding());
+    window.addEventListener("storage", sync);
+    window.addEventListener(PROFILE_CHANGED_EVENT, sync);
     return () => {
-      window.removeEventListener("storage", syncGuest);
-      window.removeEventListener("guest-mode-changed", syncGuest);
+      window.removeEventListener("storage", sync);
+      window.removeEventListener(PROFILE_CHANGED_EVENT, sync);
     };
   }, []);
 
-  // Check user_seed_artists count (< 3 -> /onboarding)
-  useEffect(() => {
-    let cancelled = false;
-    const checkSeeds = async () => {
-      try {
-        const seeds = await fetchUserSeedArtists(user?.id);
-        if (cancelled) return;
-        const completedFlag = user?.id
-          ? localStorage.getItem(`musick-onboarding-completed-${user.id}`) === "true"
-          : false;
-        setNeedsOnboarding(seeds.length < 3 && !completedFlag);
-      } catch {
-        if (!cancelled) setNeedsOnboarding(false);
-      }
-    };
-    checkSeeds();
-    return () => {
-      cancelled = true;
-    };
-  }, [user?.id]);
-
-  const canAccess = !!user || isGuest;
-  const isAuthPage =
-    location.pathname === "/login" ||
-    location.pathname === "/signup" ||
-    location.pathname === "/forgot-password";
-
-  if (needsOnboarding && canAccess && !isAuthPage && location.pathname !== "/onboarding") {
+  if (needsOnboarding && location.pathname !== "/onboarding") {
     return <Navigate to="/onboarding" replace />;
   }
 
@@ -135,114 +93,82 @@ function AppInner() {
       />
 
       <Routes>
-        {/* Auth routes */}
-        <Route
-          path="/login"
-          element={
-            <Suspense fallback={<AuthSkeleton />}>
-              <Login />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/signup"
-          element={
-            <Suspense fallback={<AuthSkeleton />}>
-              <Signup />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/forgot-password"
-          element={
-            <Suspense fallback={<AuthSkeleton />}>
-              <ForgotPassword />
-            </Suspense>
-          }
-        />
-
-        {/* Onboarding route */}
         <Route
           path="/onboarding"
           element={
-            <Suspense fallback={<AuthSkeleton />}>
+            <Suspense fallback={<OnboardingSkeleton />}>
               <Onboarding onComplete={() => setNeedsOnboarding(false)} />
             </Suspense>
           }
         />
 
-        {/* Main app */}
-        {canAccess ? (
+        <Route
+          path="/"
+          element={
+            <AudioProvider>
+              <MainLayout />
+            </AudioProvider>
+          }
+        >
           <Route
-            path="/"
+            index
             element={
-              <AudioProvider>
-                <MainLayout />
-              </AudioProvider>
+              <Suspense fallback={<PageSkeleton />}>
+                <Home />
+              </Suspense>
             }
-          >
-            <Route
-              index
-              element={
-                <Suspense fallback={<PageSkeleton />}>
-                  <Home />
-                </Suspense>
-              }
-            />
-            <Route
-              path="search"
-              element={
-                <Suspense fallback={<PageSkeleton />}>
-                  <Search />
-                </Suspense>
-              }
-            />
-            <Route
-              path="library"
-              element={
-                <Suspense fallback={<PageSkeleton />}>
-                  <Library />
-                </Suspense>
-              }
-            />
-            <Route
-              path="library/liked"
-              element={
-                <Suspense fallback={<PageSkeleton />}>
-                  <LikedSongs />
-                </Suspense>
-              }
-            />
-            <Route
-              path="playlist/:id"
-              element={
-                <Suspense fallback={<PageSkeleton />}>
-                  <PlaylistDetail />
-                </Suspense>
-              }
-            />
-            <Route
-              path="song/:videoId"
-              element={
-                <Suspense fallback={<PageSkeleton />}>
-                  <SongDetail />
-                </Suspense>
-              }
-            />
-            <Route
-              path="settings"
-              element={
-                <Suspense fallback={<PageSkeleton />}>
-                  <Settings />
-                </Suspense>
-              }
-            />
-            <Route path="home" element={<Navigate to="/" replace />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Route>
-        ) : (
-          <Route path="*" element={<Navigate to="/login" replace />} />
-        )}
+          />
+          <Route
+            path="search"
+            element={
+              <Suspense fallback={<PageSkeleton />}>
+                <Search />
+              </Suspense>
+            }
+          />
+          <Route
+            path="library"
+            element={
+              <Suspense fallback={<PageSkeleton />}>
+                <Library />
+              </Suspense>
+            }
+          />
+          <Route
+            path="library/liked"
+            element={
+              <Suspense fallback={<PageSkeleton />}>
+                <LikedSongs />
+              </Suspense>
+            }
+          />
+          <Route
+            path="playlist/:id"
+            element={
+              <Suspense fallback={<PageSkeleton />}>
+                <PlaylistDetail />
+              </Suspense>
+            }
+          />
+          <Route
+            path="song/:videoId"
+            element={
+              <Suspense fallback={<PageSkeleton />}>
+                <SongDetail />
+              </Suspense>
+            }
+          />
+          <Route
+            path="settings"
+            element={
+              <Suspense fallback={<PageSkeleton />}>
+                <Settings />
+              </Suspense>
+            }
+          />
+          <Route path="home" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
       </Routes>
     </>
   );

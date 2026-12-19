@@ -35,7 +35,7 @@ async function maybeCommitHistory(
 ): Promise<void> {
   if (!session.completedEventLogged && totalDurationSeconds > 0 && session.accumulatedSeconds >= totalDurationSeconds * 0.8) {
     session.completedEventLogged = true;
-    logUserEvent(userId, "play_completed", session.song.title, session.song.artist);
+    logUserEvent("play_completed", session.song.title, session.song.artist);
   }
   if (session.committed) return;
   const { accumulatedSeconds } = session;
@@ -174,7 +174,6 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
           ) {
             currentListenSession.completedEventLogged = true;
             logUserEvent(
-              userRef.current,
               "play_completed",
               currentListenSession.song.title,
               currentListenSession.song.artist

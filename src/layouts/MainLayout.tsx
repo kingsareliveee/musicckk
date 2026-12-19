@@ -1,7 +1,7 @@
-import React, { useState } from "react";
+import React, { useState, lazy, Suspense } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, ShieldCheck, UserPlus, Sparkles, X } from "lucide-react";
+import { RefreshCw, Sparkles, Download } from "lucide-react";
 import toast from "react-hot-toast";
 import { Sidebar } from "../components/Sidebar";
 import { BottomPlayer } from "../components/BottomPlayer";
@@ -9,17 +9,23 @@ import { BottomNavBar } from "../components/BottomNavBar";
 import { MobileProfile } from "../components/MobileProfile";
 import { useAuth } from "../hooks/useAuth";
 
+const ImportPlaylistModal = lazy(() =>
+  import("../components/ImportPlaylistModal").then((m) => ({
+    default: m.ImportPlaylistModal,
+  }))
+);
+
 export const MainLayout: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { user, isAnonymous, upgradeAnonymousAccount } = useAuth();
+  const { user } = useAuth();
 
   const isSongDetailPage = location.pathname.startsWith("/song/");
   const [refreshing, setRefreshing] = useState(false);
-  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
-  const [upgradeForm, setUpgradeForm] = useState({ fullName: "", email: "", password: "" });
-  const [upgrading, setUpgrading] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+
+  const displayName = user?.user_metadata?.full_name || "Listener";
 
   const handleRefreshRecommendations = async () => {
     setRefreshing(true);
@@ -31,28 +37,6 @@ export const MainLayout: React.FC = () => {
       toast.success("Refreshing your recommendations...");
     } finally {
       setTimeout(() => setRefreshing(false), 600);
-    }
-  };
-
-  const handleUpgradeSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!upgradeForm.email || upgradeForm.password.length < 6) {
-      toast.error("Enter a valid email and password (6+ characters)");
-      return;
-    }
-    setUpgrading(true);
-    try {
-      await upgradeAnonymousAccount(
-        upgradeForm.email,
-        upgradeForm.password,
-        upgradeForm.fullName
-      );
-      toast.success("Account saved! Check your email to confirm.");
-      setShowUpgradeModal(false);
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to upgrade account");
-    } finally {
-      setUpgrading(false);
     }
   };
 
@@ -68,7 +52,6 @@ export const MainLayout: React.FC = () => {
 
       {/* Main content area */}
       <main className="flex-1 flex flex-col overflow-hidden relative bg-[#121212]">
-        {/* Atmospheric dynamic ambient backdrop */}
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 md:left-[280px] z-0 transition-all duration-1000"
@@ -84,7 +67,8 @@ export const MainLayout: React.FC = () => {
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 md:left-[280px] z-0 opacity-[0.03]"
           style={{
-            backgroundImage: "radial-gradient(rgba(255,255,255,0.8) 1px, transparent 1px)",
+            backgroundImage:
+              "radial-gradient(rgba(255,255,255,0.8) 1px, transparent 1px)",
             backgroundSize: "24px 24px",
           }}
         />
@@ -100,8 +84,20 @@ export const MainLayout: React.FC = () => {
         >
           <div className="flex items-center gap-2.5">
             <svg width="24" height="24" viewBox="0 0 48 48" fill="none">
-              <circle cx="24" cy="24" r="22" stroke="rgba(255,255,255,0.20)" strokeWidth="1.5" />
-              <circle cx="24" cy="24" r="14" stroke="rgba(255,255,255,0.25)" strokeWidth="1" />
+              <circle
+                cx="24"
+                cy="24"
+                r="22"
+                stroke="rgba(255,255,255,0.20)"
+                strokeWidth="1.5"
+              />
+              <circle
+                cx="24"
+                cy="24"
+                r="14"
+                stroke="rgba(255,255,255,0.25)"
+                strokeWidth="1"
+              />
               <circle cx="24" cy="24" r="4" fill="var(--accent)" />
             </svg>
             <span
@@ -114,11 +110,21 @@ export const MainLayout: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => setShowImportModal(true)}
+              aria-label="Import Playlist"
+              className="p-2 rounded-full bg-white/5 hover:bg-white/10 text-white/75"
+            >
+              <Download className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={handleRefreshRecommendations}
               aria-label="Refresh Recommendations"
               className="p-2 rounded-full bg-white/5 hover:bg-white/10 text-white/75"
             >
-              <RefreshCw className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`} />
+              <RefreshCw
+                className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`}
+              />
             </button>
             <MobileProfile />
           </div>
@@ -130,54 +136,44 @@ export const MainLayout: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate("/onboarding")}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#181818] hover:bg-white/10 text-white/80 border border-white/10 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#181818] hover:bg-white/10 text-white/85 border border-white/10 transition-colors cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5 text-[#1DB954]" />
-              Edit Taste Profile
+              Edit Artists
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowImportModal(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#181818] hover:bg-white/10 text-white/85 border border-white/10 transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-[#1DB954]" />
+              Import Playlist
             </button>
             <button
               type="button"
               onClick={handleRefreshRecommendations}
               disabled={refreshing}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#181818] hover:bg-white/10 text-white/80 border border-white/10 transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#181818] hover:bg-white/10 text-white/85 border border-white/10 transition-colors cursor-pointer disabled:opacity-50"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
-              Refresh Recommendations
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`}
+              />
+              Refresh
             </button>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            {!user || isAnonymous ? (
-              <>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-white/5 text-white/70 border border-white/10">
-                  {isAnonymous ? "Guest Session (Saved)" : "Guest Mode"}
-                </span>
-                {isAnonymous ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowUpgradeModal(true)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#1DB954] text-black hover:scale-[1.02] transition-transform cursor-pointer"
-                  >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    Save Account
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => navigate("/login")}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#1DB954] text-black hover:scale-[1.02] transition-transform cursor-pointer"
-                  >
-                    Sign In
-                  </button>
-                )}
-              </>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#181818] text-white/85 border border-white/10">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#1DB954]" />
-                {user.user_metadata?.full_name || user.email || "Signed In"}
-              </span>
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={() => navigate("/onboarding")}
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#181818] hover:bg-white/10 border border-white/10 transition-colors cursor-pointer"
+          >
+            <span className="w-6 h-6 rounded-full bg-[#1DB954] text-black text-xs font-bold flex items-center justify-center">
+              {displayName[0].toUpperCase()}
+            </span>
+            <span className="text-xs font-semibold text-white">
+              {displayName}
+            </span>
+          </button>
         </header>
 
         {/* Scrollable content */}
@@ -200,65 +196,13 @@ export const MainLayout: React.FC = () => {
       {/* Mobile Bottom Navigation */}
       <BottomNavBar />
 
-      {/* Upgrade Anonymous Account Modal */}
-      {showUpgradeModal && (
-        <div
-          className="fixed inset-0 z-[200] bg-black/75 backdrop-blur-md flex items-center justify-center p-4"
-          onClick={() => setShowUpgradeModal(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/10 p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold text-white">Save Your Account</h2>
-              <button
-                type="button"
-                aria-label="Close modal"
-                onClick={() => setShowUpgradeModal(false)}
-                className="p-1.5 rounded-full bg-white/5 hover:bg-white/10 text-white/70"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-white/65 mb-4">
-              Link an email & password to keep your seed artists, liked songs, and playlists across devices.
-            </p>
-            <form onSubmit={handleUpgradeSubmit} className="space-y-3">
-              <input
-                type="text"
-                placeholder="Display name"
-                value={upgradeForm.fullName}
-                onChange={(e) => setUpgradeForm((f) => ({ ...f, fullName: e.target.value }))}
-                className="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white focus:outline-none focus:border-[#1DB954]"
-              />
-              <input
-                type="email"
-                required
-                placeholder="Email address"
-                value={upgradeForm.email}
-                onChange={(e) => setUpgradeForm((f) => ({ ...f, email: e.target.value }))}
-                className="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white focus:outline-none focus:border-[#1DB954]"
-              />
-              <input
-                type="password"
-                required
-                minLength={6}
-                placeholder="Password (6+ characters)"
-                value={upgradeForm.password}
-                onChange={(e) => setUpgradeForm((f) => ({ ...f, password: e.target.value }))}
-                className="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white focus:outline-none focus:border-[#1DB954]"
-              />
-              <button
-                type="submit"
-                disabled={upgrading}
-                className="w-full py-2.5 rounded-full bg-[#1DB954] text-black text-sm font-bold disabled:opacity-50 cursor-pointer"
-              >
-                {upgrading ? "Saving..." : "Upgrade Account"}
-              </button>
-            </form>
-          </div>
-        </div>
+      {showImportModal && (
+        <Suspense fallback={null}>
+          <ImportPlaylistModal
+            isOpen={showImportModal}
+            onClose={() => setShowImportModal(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

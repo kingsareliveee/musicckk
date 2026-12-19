@@ -5,7 +5,6 @@ import {
   ArrowLeft,
   User,
   Mail,
-  Lock,
   Trash2,
   Play,
   Music,
@@ -40,12 +39,12 @@ import {
   Repeat,
   Gauge,
   AlertTriangle,
-  LogOut,
   Send,
 } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
 import { useTheme, THEMES, type ThemeKey } from "../contexts/ThemeContext";
-import { supabase } from "../lib/supabase";
+import { clearAllHistory, fetchRecentHistory } from "../lib/listeningHistory";
+import { getLocalSeedArtists } from "../services/musicEngine";
 import { SettingsSection } from "../components/settings/SettingsSection";
 import { SettingsToggle } from "../components/settings/SettingsToggle";
 import { SettingsSelect } from "../components/settings/SettingsSelect";
@@ -63,7 +62,6 @@ type SheetType =
   | "lyricsMode"
   | "downloadQuality"
   | "editName"
-  | "changePassword"
   | "deleteAccount"
   | "clearCache"
   | "clearPersonalisation"
@@ -99,7 +97,7 @@ const MUSICK_TASTE_PREFIX = "musick-taste";
 // ─── Settings Page ───────────────────────────────────────────
 export const Settings: React.FC = () => {
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, updateName, resetProfile } = useAuth();
   const { theme, setTheme } = useTheme();
 
   // ── Active bottom sheet
@@ -107,7 +105,6 @@ export const Settings: React.FC = () => {
 
   // ── Loading states for async ops
   const [savingName, setSavingName] = useState(false);
-  const [sendingReset, setSendingReset] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
   const [exportingData, setExportingData] = useState(false);
 
@@ -152,8 +149,8 @@ export const Settings: React.FC = () => {
   const [animations, setAnimations] = useState(true);
   const [compactPlayer, setCompactPlayer] = useState(false);
 
-  const fullName = user?.user_metadata?.full_name || "User";
-  const email = user?.email || "guest@musick.app";
+  const fullName = user?.user_metadata?.full_name || "Listener";
+  const email = "Stored locally on this device";
   const avatarUrl = user?.user_metadata?.avatar_url;
 
   const openSheet = (s: SheetType) => setActiveSheet(s);
@@ -165,40 +162,19 @@ export const Settings: React.FC = () => {
   const handleSaveDisplayName = async () => {
     const name = newDisplayName.trim();
     if (!name) return;
-    if (!user) { toast.error("Sign in to change your name"); return; }
     setSavingName(true);
     try {
-      const { error } = await supabase.auth.updateUser({
-        data: { full_name: name },
-      });
-      if (error) throw error;
-      // Also update profiles table
-      await supabase.from("profiles").update({ full_name: name }).eq("id", user.id);
-      toast.success("Display name updated!");
+      const parts = name.split(/\s+/);
+      const first = parts[0] || name;
+      const last = parts.slice(1).join(" ") || user?.lastName || "";
+      updateName(first, last);
+      toast.success("Name updated!");
       closeSheet();
       setNewDisplayName("");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to update name");
+    } catch {
+      toast.error("Failed to update name");
     } finally {
       setSavingName(false);
-    }
-  };
-
-  // 2. Change Password — send reset email
-  const handleSendPasswordReset = async () => {
-    if (!user?.email) { toast.error("No email associated with account"); return; }
-    setSendingReset(true);
-    try {
-      const { error } = await supabase.auth.resetPasswordForEmail(user.email, {
-        redirectTo: `${window.location.origin}/forgot-password`,
-      });
-      if (error) throw error;
-      toast.success(`Reset link sent to ${user.email}`);
-      closeSheet();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to send reset email");
-    } finally {
-      setSendingReset(false);
     }
   };
 
@@ -231,28 +207,20 @@ export const Settings: React.FC = () => {
   // 4. Reset Music Taste
   const handleResetTaste = async () => {
     try {
-      // Clear onboarding and taste localStorage
       Object.keys(localStorage).forEach((key) => {
         if (
           key.includes(MUSICK_ONBOARDING_PREFIX) ||
           key.includes(MUSICK_TASTE_PREFIX) ||
           key.includes("artist_preferences") ||
-          key.includes("onboarding")
+          key.includes("onboarding") ||
+          key.includes("user-seed-artists")
         ) {
           try { localStorage.removeItem(key); } catch {}
         }
       });
-      // Delete from Supabase if logged in
-      if (user) {
-        await supabase.from("artist_preferences").delete().eq("user_id", user.id);
-        // Mark onboarding as incomplete so it re-runs
-        await supabase.from("profiles").update({ onboarding_completed: false }).eq("id", user.id);
-        if (user.id) {
-          try { localStorage.removeItem(`musick-onboarding-completed-${user.id}`); } catch {}
-        }
-      }
-      toast.success("Music taste reset — your recommendations start fresh!");
+      toast.success("Music taste reset — pick new artists anytime!");
       closeSheet();
+      navigate("/onboarding");
     } catch {
       toast.error("Failed to reset music taste");
     }
@@ -265,16 +233,12 @@ export const Settings: React.FC = () => {
         if (
           key.includes("musick-") &&
           !key.includes("theme") &&
-          !key.includes("splash") &&
-          !key.includes("guest")
+          !key.includes("local-profile")
         ) {
           try { localStorage.removeItem(key); } catch {}
         }
       });
-      if (user) {
-        await supabase.from("listening_history").delete().eq("user_id", user.id);
-        await supabase.from("recently_played").delete().eq("user_id", user.id);
-      }
+      await clearAllHistory();
       toast.success("Personalisation data cleared");
       closeSheet();
     } catch {
@@ -286,27 +250,20 @@ export const Settings: React.FC = () => {
   const handleExportData = async () => {
     setExportingData(true);
     try {
+      const historyRes = await fetchRecentHistory(undefined, 500);
       const data: Record<string, any> = {
         exported_at: new Date().toISOString(),
-        user: {
-          id: user?.id ?? "guest",
-          email: user?.email ?? null,
+        profile: {
+          first_name: user?.firstName ?? "",
+          last_name: user?.lastName ?? "",
           display_name: fullName,
         },
+        selected_artists: getLocalSeedArtists(),
+        liked_songs: JSON.parse(localStorage.getItem("musick-liked-songs-v1") || "{}"),
+        listening_history: historyRes.data,
+        playlists: JSON.parse(localStorage.getItem("musick-local-playlists-v1") || "[]"),
       };
 
-      if (user) {
-        const [likedRes, historyRes, playlistsRes] = await Promise.all([
-          supabase.from("liked_songs").select("*").eq("user_id", user.id),
-          supabase.from("listening_history").select("*").eq("user_id", user.id).limit(500),
-          supabase.from("playlists").select("*").eq("user_id", user.id),
-        ]);
-        data.liked_songs = likedRes.data ?? [];
-        data.listening_history = historyRes.data ?? [];
-        data.playlists = playlistsRes.data ?? [];
-      }
-
-      // Trigger download
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -420,30 +377,24 @@ export const Settings: React.FC = () => {
 
             <SettingsNavigationRow
               icon={<User />}
-              title="Edit Display Name"
-              description="Change how your name appears"
+              title="Edit Name"
+              description="Update your first and last name"
               onClick={() => { setNewDisplayName(fullName); openSheet("editName"); }}
             />
             <SettingsRow
               icon={<Mail />}
-              title="Email Address"
-              description={email}
+              title="Storage Mode"
+              description="All playlists, likes, and history stay in localStorage"
               trailing={
-                <span className="text-xs" style={{ color: "rgba(255,255,255,0.30)" }}>
-                  {user ? "Verified" : "Guest"}
+                <span className="text-xs text-[#1DB954] font-semibold">
+                  Local Device
                 </span>
               }
             />
-            <SettingsNavigationRow
-              icon={<Lock />}
-              title="Change Password"
-              description="Send a password reset link to your email"
-              onClick={() => openSheet("changePassword")}
-            />
             <SettingsDangerRow
               icon={<Trash2 />}
-              title="Delete Account"
-              description="Permanently delete your account and all data"
+              title="Reset Local Profile & Data"
+              description="Clear your name, artists, playlists, and start fresh"
               onClick={() => { setDeleteConfirmText(""); openSheet("deleteAccount"); }}
               isLast
             />
@@ -786,19 +737,6 @@ export const Settings: React.FC = () => {
             />
           </SettingsSection>
 
-          {/* Sign Out */}
-          {user && (
-            <SettingsSection title="Session" index={8}>
-              <SettingsDangerRow
-                icon={<LogOut />}
-                title="Sign Out"
-                description="Log out of your Musick account"
-                onClick={() => { logout(); navigate("/"); }}
-                isLast
-              />
-            </SettingsSection>
-          )}
-
           <div className="h-4" />
         </div>
       </div>
@@ -874,59 +812,24 @@ export const Settings: React.FC = () => {
         </div>
       </SettingsBottomSheet>
 
-      {/* Change Password */}
-      <SettingsBottomSheet isOpen={activeSheet === "changePassword"} onClose={closeSheet} title="Change Password">
-        <div className="flex flex-col gap-4 pb-2">
-          <div className="flex items-start gap-3 p-3 rounded-xl" style={{ background: "rgba(255,255,255,0.05)" }}>
-            <Mail className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: "var(--accent)" }} />
-            <div>
-              <p className="text-sm text-white font-medium">Reset via email</p>
-              <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.45)" }}>
-                We'll send a secure reset link to <strong className="text-white">{email}</strong>
-              </p>
-            </div>
-          </div>
-          <div className="flex gap-3">
-            <motion.button
-              whileTap={{ scale: 0.97 }}
-              onClick={closeSheet}
-              className="flex-1 py-3 rounded-xl text-sm font-medium"
-              style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.6)" }}
-            >
-              Cancel
-            </motion.button>
-            <motion.button
-              whileTap={{ scale: 0.97 }}
-              onClick={handleSendPasswordReset}
-              disabled={sendingReset || !user}
-              className="flex-1 py-3 rounded-xl text-sm font-semibold text-black flex items-center justify-center gap-2 disabled:opacity-50"
-              style={{ background: "var(--accent)" }}
-            >
-              <Send className="w-3.5 h-3.5" />
-              {sendingReset ? "Sending…" : "Send Reset Link"}
-            </motion.button>
-          </div>
-        </div>
-      </SettingsBottomSheet>
-
-      {/* Delete Account */}
-      <SettingsBottomSheet isOpen={activeSheet === "deleteAccount"} onClose={closeSheet} title="Delete Account">
+      {/* Reset Local Profile & Data */}
+      <SettingsBottomSheet isOpen={activeSheet === "deleteAccount"} onClose={closeSheet} title="Reset Local Data">
         <div className="flex flex-col gap-4 pb-2">
           <div className="flex items-start gap-3 p-3 rounded-xl" style={{ background: "rgba(255,50,50,0.08)", border: "1px solid rgba(255,50,50,0.15)" }}>
             <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: "rgba(255,80,80,0.85)" }} />
             <p className="text-sm" style={{ color: "rgba(255,130,130,0.9)" }}>
-              This action is <strong>permanent</strong>. All your liked songs, playlists, and listening history will be deleted forever.
+              This clears your local profile, selected artists, playlists, liked songs, and listening history from this browser.
             </p>
           </div>
           <div>
             <p className="text-xs mb-2" style={{ color: "rgba(255,255,255,0.40)" }}>
-              Type <span className="font-bold text-white">DELETE</span> to confirm
+              Type <span className="font-bold text-white">RESET</span> to confirm
             </p>
             <input
               type="text"
               value={deleteConfirmText}
               onChange={(e) => setDeleteConfirmText(e.target.value)}
-              placeholder="Type DELETE"
+              placeholder="Type RESET"
               className="w-full px-4 py-3 rounded-xl text-white text-sm outline-none"
               style={{
                 background: "rgba(255,50,50,0.06)",
@@ -937,18 +840,21 @@ export const Settings: React.FC = () => {
           <motion.button
             whileTap={{ scale: 0.97 }}
             onClick={() => {
-              if (deleteConfirmText !== "DELETE") { toast.error('Type "DELETE" to confirm'); return; }
-              toast.error("Account deletion requires contacting support — musick-support@example.com");
+              if (deleteConfirmText !== "RESET") { toast.error('Type "RESET" to confirm'); return; }
+              localStorage.clear();
+              resetProfile();
               closeSheet();
+              toast.success("All local data reset!");
+              navigate("/onboarding");
             }}
             className="w-full py-3 rounded-xl text-sm font-semibold"
             style={{
-              background: deleteConfirmText === "DELETE" ? "rgba(200,40,40,0.85)" : "rgba(255,50,50,0.10)",
-              color: deleteConfirmText === "DELETE" ? "#fff" : "rgba(255,80,80,0.50)",
+              background: deleteConfirmText === "RESET" ? "rgba(200,40,40,0.85)" : "rgba(255,50,50,0.10)",
+              color: deleteConfirmText === "RESET" ? "#fff" : "rgba(255,80,80,0.50)",
               border: "1px solid rgba(255,50,50,0.20)",
             }}
           >
-            Delete My Account
+            Reset All Local Data
           </motion.button>
         </div>
       </SettingsBottomSheet>
@@ -1087,7 +993,7 @@ export const Settings: React.FC = () => {
           {[
             { title: "Data We Collect", body: "We collect your listening history, liked songs, and playlists to personalise your experience. We do not sell your data to third parties." },
             { title: "How We Use Your Data", body: "Your data is used exclusively to power recommendations, sync your library, and improve the Musick experience." },
-            { title: "Data Storage", body: "All data is stored securely in Supabase with row-level security. Only you can access your own data." },
+            { title: "Data Storage", body: "All profile preferences, playlists, liked songs, and listening history are stored locally in your browser's localStorage." },
             { title: "Your Rights", body: "You can export, clear, or delete your data at any time from Settings → Privacy & Data." },
           ].map((s) => (
             <div key={s.title} className="p-3 rounded-xl" style={{ background: "rgba(255,255,255,0.04)" }}>
@@ -1121,7 +1027,7 @@ export const Settings: React.FC = () => {
           {[
             { name: "React", version: "19.2.6", licence: "MIT" },
             { name: "Framer Motion", version: "12.x", licence: "MIT" },
-            { name: "Supabase JS", version: "2.x", licence: "MIT" },
+            { name: "React Query", version: "5.x", licence: "MIT" },
             { name: "React Router DOM", version: "7.x", licence: "MIT" },
             { name: "Zustand", version: "5.x", licence: "MIT" },
             { name: "Lucide React", version: "1.x", licence: "ISC" },

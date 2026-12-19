@@ -234,7 +234,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const hiddenNorm = normalizeTitle(currentSong.title);
 
     await markSongNotInterested(currentSong, userId);
-    await logUserEvent(userId, "track_hidden", currentSong.title, currentSong.artist);
+    logUserEvent("track_hidden", currentSong.title, currentSong.artist);
 
     // Strip any same-title or same-ID items from queue before skipping
     const cleanedQueue = queue.filter(
@@ -249,8 +249,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     // Signal tracking: skip_early (-3) if user manually skips within first 8 seconds
     if (isManualSkip && currentSong && currentTime < 8) {
-      const userId = useLibraryStore.getState().user?.id;
-      logUserEvent(userId, "skip_early", currentSong.title, currentSong.artist);
+      logUserEvent("skip_early", currentSong.title, currentSong.artist);
     }
 
     if (repeatMode === "one" && currentSong) {

@@ -1,12 +1,11 @@
-import { supabase } from "../lib/supabase";
-import { fetchRecentHistory, guestFetchAll } from "../lib/listeningHistory";
+import { fetchRecentHistory } from "../lib/listeningHistory";
 import { getDislikedSongs, isSongDisliked } from "../lib/dislikedSongs";
 import { useLibraryStore } from "../store/useLibraryStore";
 import type { Song } from "../store/usePlayerStore";
 import { getProfileForArtist, normalizeArtist } from "../utils/smartRecommendations";
 
-const CACHE_PREFIX = "musick-ai-recs-v2:";
-const CACHE_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours (within 6-12 hours)
+const CACHE_PREFIX = "musick-ai-recs-v3:";
+const CACHE_TTL_MS = 8 * 60 * 60 * 1000;
 
 export interface AiRecommendationResult {
   songs: Song[];
@@ -27,7 +26,6 @@ interface CachedAiPayload {
 }
 
 export interface ListeningContext {
-  userId: string | null;
   likedSongs: Array<{ title: string; artist: string }>;
   recentSongs: Array<{ title: string; artist: string; playCount?: number }>;
   topArtists: Array<{ name: string; score: number }>;
@@ -45,25 +43,25 @@ export interface ListeningContext {
   };
 }
 
-function getCacheKey(userId?: string | null, mood?: string | null, genre?: string | null): string {
-  return `${CACHE_PREFIX}${userId || "guest"}:${(mood || "all").toLowerCase()}:${(genre || "all").toLowerCase()}`;
+function getCacheKey(mood?: string | null, genre?: string | null): string {
+  return `${CACHE_PREFIX}${(mood || "all").toLowerCase()}:${(genre || "all").toLowerCase()}`;
 }
 
 export function getCachedAiRecommendations(
-  userId?: string | null,
+  _userId?: string | null,
   mood?: string | null,
   genre?: string | null
 ): AiRecommendationResult | null {
   if (typeof localStorage === "undefined") return null;
   try {
-    const raw = localStorage.getItem(getCacheKey(userId, mood, genre));
+    const raw = localStorage.getItem(getCacheKey(mood, genre));
     if (!raw) return null;
     const parsed: CachedAiPayload = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.songs) || parsed.songs.length === 0) {
       return null;
     }
 
-    const disliked = getDislikedSongs(userId);
+    const disliked = getDislikedSongs();
     const filteredSongs = parsed.songs.filter((s) => !isSongDisliked(s, disliked));
     if (filteredSongs.length === 0) return null;
 
@@ -78,13 +76,13 @@ export function getCachedAiRecommendations(
 }
 
 export function shouldRefreshAiCache(
-  userId?: string | null,
+  _userId?: string | null,
   mood?: string | null,
   genre?: string | null
 ): boolean {
   if (typeof localStorage === "undefined") return true;
   try {
-    const raw = localStorage.getItem(getCacheKey(userId, mood, genre));
+    const raw = localStorage.getItem(getCacheKey(mood, genre));
     if (!raw) return true;
     const parsed: CachedAiPayload = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.songs) || parsed.songs.length === 0) {
@@ -98,13 +96,17 @@ export function shouldRefreshAiCache(
     const currentLikedCount = Object.keys(state.likedSongs || {}).length;
     const currentHistoryCount = (state.recentlyPlayed || []).length;
     const currentHeadId = state.recentlyPlayed?.[0]?.videoId || "";
-    const currentDislikedCount = getDislikedSongs(userId).length;
+    const currentDislikedCount = getDislikedSongs().length;
 
-    // Refresh if listening history changed significantly (>=3 new plays/likes/dislikes)
     if (Math.abs(currentLikedCount - (parsed.likedCount || 0)) >= 2) return true;
     if (Math.abs(currentHistoryCount - (parsed.historyCount || 0)) >= 3) return true;
     if (currentDislikedCount - (parsed.dislikedCount || 0) >= 3) return true;
-    if (currentHeadId && parsed.recentHeadId && currentHeadId !== parsed.recentHeadId && age > 30 * 60 * 1000) {
+    if (
+      currentHeadId &&
+      parsed.recentHeadId &&
+      currentHeadId !== parsed.recentHeadId &&
+      age > 30 * 60 * 1000
+    ) {
       return true;
     }
 
@@ -116,76 +118,34 @@ export function shouldRefreshAiCache(
 
 export function removeSongFromAiCache(
   videoId: string,
-  userId?: string | null,
+  _userId?: string | null,
   mood?: string | null,
   genre?: string | null
 ): void {
   if (typeof localStorage === "undefined") return;
   try {
-    const key = getCacheKey(userId, mood, genre);
+    const key = getCacheKey(mood, genre);
     const raw = localStorage.getItem(key);
     if (!raw) return;
     const parsed: CachedAiPayload = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.songs)) return;
     parsed.songs = parsed.songs.filter((s) => s.videoId !== videoId);
-    parsed.dislikedCount = getDislikedSongs(userId).length;
+    parsed.dislikedCount = getDislikedSongs().length;
     localStorage.setItem(key, JSON.stringify(parsed));
-  } catch {
-    // Ignore storage errors
-  }
+  } catch {}
 }
 
 export async function collectListeningContext(
-  userId?: string | null,
   mood?: string | null,
   genre?: string | null
 ): Promise<ListeningContext> {
   const storeState = useLibraryStore.getState();
+  const likedList = Object.values(storeState.likedSongs || {});
+  const historyEntries = (await fetchRecentHistory(undefined, 20)).data;
 
-  // 1. Liked songs (from store + Supabase fallback if store empty)
-  let likedList = Object.values(storeState.likedSongs || {});
-  if (userId && likedList.length === 0) {
-    try {
-      const { data } = await supabase
-        .from("liked_songs")
-        .select("song_id, title, artist")
-        .eq("user_id", userId)
-        .order("created_at", { ascending: false })
-        .limit(25);
-      if (data) {
-        likedList = data.map((r) => ({
-          videoId: r.song_id,
-          title: r.title,
-          artist: r.artist,
-          duration: "0:00",
-          thumbnail: "",
-        }));
-      }
-    } catch {
-      // Non-fatal
-    }
-  }
-
-  // 2. Last 20 played songs (from listening_history + recentlyPlayed store)
-  let historyEntries = userId
-    ? (await fetchRecentHistory(userId, 20)).data
-    : guestFetchAll().slice(0, 20);
-
-  if (historyEntries.length === 0 && storeState.recentlyPlayed.length > 0) {
-    historyEntries = storeState.recentlyPlayed.slice(0, 20).map((s) => ({
-      id: s.videoId,
-      song_id: s.videoId,
-      title: s.title,
-      artist: s.artist,
-      thumbnail: s.thumbnail,
-      duration: 0,
-      play_count: 1,
-      listened_at: new Date().toISOString(),
-    }));
-  }
-
-  // Merge any very recent in-memory plays that may not yet be committed to listening_history
-  const seenRecent = new Set(historyEntries.map((h) => `${h.title.toLowerCase()}::${h.artist.toLowerCase()}`));
+  const seenRecent = new Set(
+    historyEntries.map((h) => `${h.title.toLowerCase()}::${h.artist.toLowerCase()}`)
+  );
   const recentSongs: Array<{ title: string; artist: string; playCount?: number }> = [];
 
   for (const s of storeState.recentlyPlayed.slice(0, 10)) {
@@ -200,7 +160,6 @@ export async function collectListeningContext(
   }
   const last20Recent = recentSongs.slice(0, 20);
 
-  // 3. Top artists & genres (weighted by recency, play count, likes, and onboarding)
   const artistScores = new Map<string, number>();
   const genreScores = new Map<string, number>();
 
@@ -222,28 +181,6 @@ export async function collectListeningContext(
 
   likedList.slice(0, 20).forEach((s) => bumpArtist(s.artist, 12));
 
-  // Fetch onboarding / stored artist_preferences from Supabase
-  if (userId) {
-    try {
-      const { data: prefs } = await supabase
-        .from("artist_preferences")
-        .select("artist_name, score, genre")
-        .eq("user_id", userId)
-        .order("score", { ascending: false })
-        .limit(15);
-
-      if (prefs) {
-        prefs.forEach((p) => {
-          if (p.artist_name) bumpArtist(p.artist_name, Math.max(8, (p.score || 1) * 5));
-          if (p.genre) genreScores.set(p.genre, (genreScores.get(p.genre) || 0) + 10);
-        });
-      }
-    } catch {
-      // Non-fatal
-    }
-  }
-
-  // Onboarding localStorage picks
   const prefArtistsRaw = localStorage.getItem("musick-pref-artists") || "";
   const prefGenresRaw =
     localStorage.getItem("musick-pref-genres") || localStorage.getItem("musick-pref-genre") || "";
@@ -266,8 +203,7 @@ export async function collectListeningContext(
     .slice(0, 8)
     .map(([g]) => g);
 
-  // 4. Exclude list: disliked songs + liked songs + recently played songs
-  const disliked = getDislikedSongs(userId);
+  const disliked = getDislikedSongs();
   const excludeMap = new Map<string, { title: string; artist: string }>();
 
   const addExclude = (title: string, artist: string) => {
@@ -283,7 +219,6 @@ export async function collectListeningContext(
   likedList.slice(0, 30).forEach((l) => addExclude(l.title, l.artist));
 
   return {
-    userId: userId || null,
     likedSongs: likedList.slice(0, 20).map((s) => ({ title: s.title, artist: s.artist })),
     recentSongs: last20Recent,
     topArtists,
@@ -302,14 +237,11 @@ export async function collectListeningContext(
   };
 }
 
-/**
- * Fallback catalog-verified recommendations when AI endpoint is unavailable or rate-limited.
- */
 async function buildCatalogFallback(ctx: ListeningContext): Promise<Song[]> {
   const { getSmartRecommendations } = await import("../utils/smartRecommendations");
-  const { getPopularSongs, searchSongs } = await import("../lib/jiosaavn");
+  const { searchSongs } = await import("../lib/jiosaavn");
 
-  const disliked = getDislikedSongs(ctx.userId);
+  const disliked = getDislikedSongs();
   const excludeIds = new Set<string>(disliked.map((d) => d.videoId));
 
   let songs: Song[] = [];
@@ -324,22 +256,16 @@ async function buildCatalogFallback(ctx: ListeningContext): Promise<Song[]> {
   }
 
   if (songs.length < 6) {
-    const seedArtist = ctx.topArtists[0]?.name || ctx.onboardingPicks[0];
-    const seedSong: Song | null = seedArtist
-      ? {
-          videoId: "seed",
-          title: ctx.recentSongs[0]?.title || "",
-          artist: seedArtist,
-          duration: "0:00",
-          thumbnail: "",
-        }
-      : null;
+    const seedArtist = ctx.topArtists[0]?.name || ctx.onboardingPicks[0] || "Arijit Singh";
+    const seedSong: Song = {
+      videoId: "seed",
+      title: ctx.recentSongs[0]?.title || "",
+      artist: seedArtist,
+      duration: "0:00",
+      thumbnail: "",
+    };
     const smart = await getSmartRecommendations(seedSong, [], excludeIds);
     songs = [...songs, ...smart];
-  }
-
-  if (songs.length === 0) {
-    songs = await getPopularSongs();
   }
 
   const seen = new Set<string>();
@@ -359,12 +285,11 @@ async function buildCatalogFallback(ctx: ListeningContext): Promise<Song[]> {
     .slice(0, 10)
     .map((s) => ({
       ...s,
-      reason:
-        ctx.currentMood
-          ? `Curated for your ${ctx.currentMood} mood`
-          : ctx.topArtists[0]?.name
-          ? `Inspired by ${ctx.topArtists[0].name}`
-          : "Popular discovery pick",
+      reason: ctx.currentMood
+        ? `Curated for your ${ctx.currentMood} mood`
+        : ctx.topArtists[0]?.name
+        ? `Inspired by ${ctx.topArtists[0].name}`
+        : `Matched to ${s.artist}`,
     }));
 }
 
@@ -374,34 +299,21 @@ export async function fetchAiRecommendations(params: {
   genre?: string | null;
   forceRefresh?: boolean;
 }): Promise<AiRecommendationResult> {
-  const { userId, mood, genre, forceRefresh = false } = params;
+  const { mood, genre, forceRefresh = false } = params;
 
-  const cached = getCachedAiRecommendations(userId, mood, genre);
-  if (!forceRefresh && cached && !shouldRefreshAiCache(userId, mood, genre)) {
+  const cached = getCachedAiRecommendations(undefined, mood, genre);
+  if (!forceRefresh && cached && !shouldRefreshAiCache(undefined, mood, genre)) {
     return cached;
   }
 
-  const ctx = await collectListeningContext(userId, mood, genre);
-
-  let accessToken: string | null = null;
-  if (userId) {
-    try {
-      const { data } = await supabase.auth.getSession();
-      accessToken = data?.session?.access_token || null;
-    } catch {
-      accessToken = null;
-    }
-  }
+  const ctx = await collectListeningContext(mood, genre);
 
   try {
     const response = await fetch("/.netlify/functions/ai-recommendations", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        userId: ctx.userId,
+        userId: "local-user",
         likedSongs: ctx.likedSongs,
         recentSongs: ctx.recentSongs,
         topArtists: ctx.topArtists,
@@ -415,9 +327,7 @@ export async function fetchAiRecommendations(params: {
     });
 
     if (response.status === 429) {
-      if (cached) {
-        return { ...cached, rateLimited: true };
-      }
+      if (cached) return { ...cached, rateLimited: true };
       const fallbackSongs = await buildCatalogFallback(ctx);
       return {
         songs: fallbackSongs,
@@ -432,7 +342,7 @@ export async function fetchAiRecommendations(params: {
     }
 
     const payload = await response.json();
-    const disliked = getDislikedSongs(userId);
+    const disliked = getDislikedSongs();
     const verifiedSongs: Song[] = Array.isArray(payload?.recommendations)
       ? payload.recommendations.filter((s: Song) => !isSongDisliked(s, disliked))
       : [];
@@ -453,17 +363,12 @@ export async function fetchAiRecommendations(params: {
         cachedAt: Date.now(),
         ...ctx.historySignature,
       };
-      localStorage.setItem(getCacheKey(userId, mood, genre), JSON.stringify(cachePayload));
-    } catch {
-      // Ignore storage errors
-    }
+      localStorage.setItem(getCacheKey(mood, genre), JSON.stringify(cachePayload));
+    } catch {}
 
     return result;
-  } catch (err) {
-    console.warn("[aiRecommendations] Falling back to catalog recommendations:", err);
-    if (cached && !forceRefresh) {
-      return cached;
-    }
+  } catch {
+    if (cached && !forceRefresh) return cached;
     const fallbackSongs = await buildCatalogFallback(ctx);
     const result: AiRecommendationResult = {
       songs: fallbackSongs,
@@ -478,10 +383,8 @@ export async function fetchAiRecommendations(params: {
           cachedAt: Date.now(),
           ...ctx.historySignature,
         };
-        localStorage.setItem(getCacheKey(userId, mood, genre), JSON.stringify(cachePayload));
-      } catch {
-        // Ignore storage errors
-      }
+        localStorage.setItem(getCacheKey(mood, genre), JSON.stringify(cachePayload));
+      } catch {}
     }
 
     return result;

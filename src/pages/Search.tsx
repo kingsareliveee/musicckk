@@ -15,6 +15,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import Fuse from "fuse.js";
 import { GlassCard } from "../components/GlassCard";
+import { SongContextMenu } from "../components/SongContextMenu";
 import { usePlayerStore, type Song } from "../store/usePlayerStore";
 import { searchAll } from "../lib/jiosaavn";
 import { buildBlockedTitleSet, filterUniqueTitleTracks } from "../utils/trackNormalization";
@@ -909,13 +910,16 @@ export const Search: React.FC = () => {
                               "https://ui-avatars.com/api/?name=Song";
                           }}
                         />
-                        <div className="flex flex-col min-w-0">
+                        <div className="flex flex-col min-w-0 flex-1">
                           <span className="text-sm font-bold text-white truncate">
                             {song.title}
                           </span>
-                          <span className="text-xs text-white/40 truncate">
+                          <span className="text-xs text-white/55 truncate">
                             {song.artist}
                           </span>
+                        </div>
+                        <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <SongContextMenu song={song} />
                         </div>
                       </div>
                     ))}
@@ -1014,13 +1018,16 @@ export const Search: React.FC = () => {
                             e.currentTarget.src = "https://ui-avatars.com/api/?name=Song";
                           }}
                         />
-                        <div className="flex flex-col min-w-0">
+                        <div className="flex flex-col min-w-0 flex-1">
                           <span className="text-sm font-bold text-white truncate">
                             {song.title}
                           </span>
-                          <span className="text-xs text-white/40 truncate">
+                          <span className="text-xs text-white/55 truncate">
                             {song.artist}
                           </span>
+                        </div>
+                        <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <SongContextMenu song={song} />
                         </div>
                       </div>
                     ))}

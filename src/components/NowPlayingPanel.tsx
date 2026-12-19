@@ -20,6 +20,7 @@ import toast from "react-hot-toast";
 import { usePlayerStore } from "../store/usePlayerStore";
 import { useLikedSongs } from "../hooks/useLikedSongs";
 import { InteractiveSeekBar } from "./InteractiveSeekBar";
+import { SongContextMenu } from "./SongContextMenu";
 import { getOptimizedImageUrl } from "../utils/imageOptimizer";
 
 interface NowPlayingPanelProps {
@@ -220,6 +221,7 @@ export const NowPlayingPanel: React.FC<NowPlayingPanelProps> = ({ isOpen, onClos
                           fill={isLiked(currentSong.videoId) ? "currentColor" : "none"}
                         />
                       </motion.button>
+                      <SongContextMenu song={currentSong} />
                     </div>
                   </div>
 

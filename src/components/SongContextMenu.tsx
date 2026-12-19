@@ -1,12 +1,20 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { MoreHorizontal, Plus, Heart, ListPlus, ThumbsDown } from 'lucide-react';
-import { usePlaylists } from '../hooks/usePlaylists';
-import { useLikedSongs } from '../hooks/useLikedSongs';
-import { useAuth } from '../hooks/useAuth';
-import { markSongNotInterested } from '../lib/dislikedSongs';
-import type { Song } from '../store/usePlayerStore';
-import { cn } from '../utils/cn';
-import toast from 'react-hot-toast';
+import React, { useState, useRef, useEffect } from "react";
+import { createPortal } from "react-dom";
+import {
+  MoreHorizontal,
+  Plus,
+  Heart,
+  ListPlus,
+  ThumbsDown,
+  ChevronRight,
+  Check,
+} from "lucide-react";
+import { usePlaylists } from "../hooks/usePlaylists";
+import { useLikedSongs } from "../hooks/useLikedSongs";
+import { markSongNotInterested } from "../lib/dislikedSongs";
+import type { Song } from "../store/usePlayerStore";
+import { cn } from "../utils/cn";
+import toast from "react-hot-toast";
 
 interface SongContextMenuProps {
   song: Song;
@@ -14,33 +22,92 @@ interface SongContextMenuProps {
   onNotInterested?: (song: Song) => void;
 }
 
-export const SongContextMenu: React.FC<SongContextMenuProps> = ({ song, className, onNotInterested }) => {
+export const SongContextMenu: React.FC<SongContextMenuProps> = ({
+  song,
+  className,
+  onNotInterested,
+}) => {
   const [isOpen, setIsOpen] = useState(false);
   const [showPlaylists, setShowPlaylists] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  
-  const { user } = useAuth();
-  const { playlists, addSongToPlaylist } = usePlaylists();
+  const [newPlaylistName, setNewPlaylistName] = useState("");
+  const [coords, setCoords] = useState<{ top: number; left: number }>({
+    top: 0,
+    left: 0,
+  });
+
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const portalMenuRef = useRef<HTMLDivElement>(null);
+
+  const { playlists, addSongToPlaylist, createNewPlaylist } = usePlaylists();
   const { isLiked, toggleLike } = useLikedSongs();
 
+  const updatePosition = () => {
+    const btn = triggerRef.current;
+    if (!btn) return;
+    const rect = btn.getBoundingClientRect();
+    const menuWidth = 236;
+    const estimatedHeight = showPlaylists ? 320 : 180;
+
+    let left = rect.right - menuWidth;
+    if (left < 12) left = 12;
+    if (left + menuWidth > window.innerWidth - 12) {
+      left = window.innerWidth - menuWidth - 12;
+    }
+
+    let top = rect.bottom + 8;
+    if (top + estimatedHeight > window.innerHeight - 12) {
+      top = Math.max(12, rect.top - estimatedHeight - 8);
+    }
+
+    setCoords({ top, left });
+  };
+
   useEffect(() => {
+    if (!isOpen) return;
+    updatePosition();
+
     const handleClickOutside = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
-        setShowPlaylists(false);
+      const target = event.target as Node;
+      if (
+        triggerRef.current?.contains(target) ||
+        portalMenuRef.current?.contains(target)
+      ) {
+        return;
       }
+      setIsOpen(false);
+      setShowPlaylists(false);
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+
+    const handleScrollOrResize = () => updatePosition();
+
+    document.addEventListener("mousedown", handleClickOutside);
+    window.addEventListener("scroll", handleScrollOrResize, true);
+    window.addEventListener("resize", handleScrollOrResize);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      window.removeEventListener("scroll", handleScrollOrResize, true);
+      window.removeEventListener("resize", handleScrollOrResize);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, showPlaylists]);
 
   const handleToggleLike = () => {
     toggleLike(song);
     setIsOpen(false);
   };
 
-  const handleAdd = (playlistId: string) => {
-    addSongToPlaylist(playlistId, song);
+  const handleAdd = async (playlistId: string) => {
+    await addSongToPlaylist(playlistId, song);
+    setIsOpen(false);
+    setShowPlaylists(false);
+  };
+
+  const handleCreateAndAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newPlaylistName.trim();
+    if (!trimmed) return;
+    await createNewPlaylist(trimmed, [song]);
+    setNewPlaylistName("");
     setIsOpen(false);
     setShowPlaylists(false);
   };
@@ -48,89 +115,148 @@ export const SongContextMenu: React.FC<SongContextMenuProps> = ({ song, classNam
   const handleNotInterested = async () => {
     setIsOpen(false);
     setShowPlaylists(false);
-    await markSongNotInterested(song, user?.id);
+    await markSongNotInterested(song);
     onNotInterested?.(song);
     toast.success("Got it — we'll exclude this from future suggestions");
   };
 
   return (
-    <div className={cn("relative", className)} ref={menuRef}>
+    <div
+      className={cn("relative", className)}
+      onClick={(e) => e.stopPropagation()}
+    >
       <button
+        ref={triggerRef}
         type="button"
         aria-label={`More options for ${song.title}`}
         title={`More options for ${song.title}`}
         onClick={(e) => {
           e.stopPropagation();
-          setIsOpen(!isOpen);
+          setIsOpen((prev) => !prev);
           setShowPlaylists(false);
         }}
-        className="p-2 rounded-full hover:bg-white/10 text-white/60 hover:text-white transition-colors"
+        className="p-2 rounded-full hover:bg-white/15 text-white/75 hover:text-white transition-colors cursor-pointer"
       >
         <MoreHorizontal className="w-5 h-5" />
       </button>
 
-      {isOpen && (
-        <div className="absolute right-0 top-full mt-2 w-48 bg-[#282828] rounded-xl shadow-2xl py-1 z-50 border border-white/10">
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              handleToggleLike();
+      {isOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={portalMenuRef}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: "fixed",
+              top: coords.top,
+              left: coords.left,
+              width: 236,
+              zIndex: 9999,
             }}
-            className="w-full text-left px-4 py-3 flex items-center gap-3 text-sm font-medium text-white hover:bg-white/10 transition-colors"
+            className="bg-[#222224] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.85)] py-1.5 border border-white/15 backdrop-blur-xl"
           >
-            <Heart className={cn("w-4 h-4", isLiked(song.videoId) && "fill-[var(--accent)] text-[var(--accent)]")} />
-            {isLiked(song.videoId) ? 'Remove from Liked' : 'Save to Liked Songs'}
-          </button>
-          
-          <div className="relative">
             <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowPlaylists(!showPlaylists);
-              }}
-              className="w-full text-left px-4 py-3 flex items-center justify-between text-sm font-medium text-white hover:bg-white/10 transition-colors"
+              type="button"
+              onClick={handleToggleLike}
+              className="w-full text-left px-4 py-2.5 flex items-center gap-3 text-sm font-medium text-white hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <Heart
+                className={cn(
+                  "w-4 h-4 shrink-0",
+                  isLiked(song.videoId) &&
+                    "fill-[var(--accent)] text-[var(--accent)]"
+                )}
+              />
+              <span className="truncate">
+                {isLiked(song.videoId)
+                  ? "Remove from Liked"
+                  : "Save to Liked Songs"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowPlaylists((prev) => !prev)}
+              className="w-full text-left px-4 py-2.5 flex items-center justify-between text-sm font-medium text-white hover:bg-white/10 transition-colors cursor-pointer"
             >
               <div className="flex items-center gap-3">
-                <Plus className="w-4 h-4" />
-                Add to playlist
+                <Plus className="w-4 h-4 shrink-0 text-[#1DB954]" />
+                <span>Add to playlist</span>
               </div>
-            </button>
-            
-            {showPlaylists && (
-              <div className="absolute right-full top-0 mr-1 w-48 bg-[#282828] rounded-xl shadow-2xl py-1 z-50 border border-white/10 max-h-64 overflow-y-auto">
-                {playlists.length === 0 ? (
-                  <div className="px-4 py-3 text-sm text-text-secondary">No playlists found</div>
-                ) : (
-                  playlists.map(p => (
-                    <button
-                      key={p.id}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleAdd(p.id);
-                      }}
-                      className="w-full text-left px-4 py-2 flex items-center gap-3 text-sm font-medium text-white hover:bg-white/10 transition-colors truncate"
-                    >
-                      <ListPlus className="w-4 h-4 shrink-0" />
-                      <span className="truncate">{p.name}</span>
-                    </button>
-                  ))
+              <ChevronRight
+                className={cn(
+                  "w-4 h-4 text-white/50 transition-transform",
+                  showPlaylists && "rotate-90"
                 )}
+              />
+            </button>
+
+            {showPlaylists && (
+              <div className="mx-2 my-1 rounded-xl bg-[#161618] border border-white/10 overflow-hidden">
+                <div className="max-h-44 overflow-y-auto py-1">
+                  {playlists.length === 0 ? (
+                    <div className="px-3 py-2 text-xs text-white/50">
+                      No playlists yet — create one below
+                    </div>
+                  ) : (
+                    playlists.map((p) => {
+                      const alreadyAdded = (p.songs || []).some(
+                        (s) => s.videoId === song.videoId
+                      );
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => handleAdd(p.id)}
+                          className="w-full text-left px-3 py-2 flex items-center justify-between gap-2 text-xs font-medium text-white hover:bg-white/10 transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <ListPlus className="w-3.5 h-3.5 shrink-0 text-[#1DB954]" />
+                            <span className="truncate">{p.name}</span>
+                          </div>
+                          {alreadyAdded && (
+                            <Check className="w-3.5 h-3.5 shrink-0 text-[#1DB954]" />
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Quick create + add */}
+                <form
+                  onSubmit={handleCreateAndAdd}
+                  className="flex items-center gap-1.5 p-2 border-t border-white/10 bg-black/30"
+                >
+                  <input
+                    type="text"
+                    value={newPlaylistName}
+                    onChange={(e) => setNewPlaylistName(e.target.value)}
+                    placeholder="New playlist..."
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-[#1DB954]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!newPlaylistName.trim()}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#1DB954] text-black text-xs font-bold disabled:opacity-40 cursor-pointer shrink-0"
+                  >
+                    Add
+                  </button>
+                </form>
               </div>
             )}
-          </div>
 
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              handleNotInterested();
-            }}
-            className="w-full text-left px-4 py-3 flex items-center gap-3 text-sm font-medium text-white/80 hover:text-white hover:bg-white/10 transition-colors border-t border-white/5"
-          >
-            <ThumbsDown className="w-4 h-4" />
-            Not interested
-          </button>
-        </div>
-      )}
+            <button
+              type="button"
+              onClick={handleNotInterested}
+              className="w-full text-left px-4 py-2.5 flex items-center gap-3 text-sm font-medium text-white/80 hover:text-white hover:bg-white/10 transition-colors border-t border-white/10 cursor-pointer"
+            >
+              <ThumbsDown className="w-4 h-4 shrink-0" />
+              <span>Not interested</span>
+            </button>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

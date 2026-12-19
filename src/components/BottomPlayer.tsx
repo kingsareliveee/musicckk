@@ -10,6 +10,7 @@ import { usePlayerStore } from "../store/usePlayerStore";
 import { useLikedSongs } from "../hooks/useLikedSongs";
 import { extractDominantColor, applyAmbientColor } from "../utils/colorExtractor";
 import { InteractiveSeekBar } from "./InteractiveSeekBar";
+import { SongContextMenu } from "./SongContextMenu";
 import { getOptimizedImageUrl } from "../utils/imageOptimizer";
 import toast from "react-hot-toast";
 
@@ -197,6 +198,11 @@ export const BottomPlayer: React.FC = () => {
               >
                 <Ban className="w-4 h-4" />
               </motion.button>
+
+              {/* Add to playlist / More options */}
+              <div className="flex-shrink-0">
+                <SongContextMenu song={currentSong} />
+              </div>
             </div>
 
             {/* ── CENTER: Controls (desktop) / Play only (mobile) ── */}

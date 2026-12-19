@@ -1,0 +1,4 @@
+project_id = "gsrxhkuqskxxtzdtjigq"
+
+[functions.music-engine]
+verify_jwt = false

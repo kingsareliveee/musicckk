@@ -266,19 +266,19 @@ export const SongContextMenu: React.FC<SongContextMenuProps> = ({
                 {/* Quick create + add */}
                 <form
                   onSubmit={handleCreateAndAdd}
-                  className="flex items-center gap-1.5 p-2 border-t border-white/10 bg-black/30"
+                  className="flex items-center gap-1.5 p-2 border-t border-white/10 bg-white/[0.03]"
                 >
                   <input
                     type="text"
                     value={newPlaylistName}
                     onChange={(e) => setNewPlaylistName(e.target.value)}
                     placeholder="New playlist..."
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-[#1DB954]"
+                    className="flex-1 min-w-0 px-3 py-1.5 rounded-full bg-white/[0.08] backdrop-blur-xl border border-white/[0.14] text-xs text-white placeholder:text-white/45 focus:outline-none focus:border-[#1DB954]"
                   />
                   <button
                     type="submit"
                     disabled={!newPlaylistName.trim()}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#1DB954] text-black text-xs font-bold disabled:opacity-40 cursor-pointer shrink-0"
+                    className="px-3 py-1.5 rounded-full bg-[#1DB954] text-black text-xs font-bold disabled:opacity-40 cursor-pointer shrink-0"
                   >
                     Add
                   </button>

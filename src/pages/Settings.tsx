@@ -424,31 +424,29 @@ export const Settings: React.FC = () => {
   return (
     <>
       <div className="min-h-full max-w-3xl mx-auto pb-6">
-        {/* Sticky Header */}
-        <div
-          className="sticky top-0 z-30 flex items-center justify-between gap-3 py-3.5 px-1 mb-5 -mx-1"
-          style={{
-            background: "rgba(18,18,18,0.88)",
-            backdropFilter: "blur(24px)",
-            borderBottom: "1px solid rgba(255,255,255,0.06)",
-          }}
-        >
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Floating Header Pills (no black bar box) */}
+        <div className="sticky top-0 z-30 flex items-center justify-between gap-3 py-2 mb-4 bg-transparent pointer-events-none">
+          <div
+            className="pointer-events-auto inline-flex items-center gap-2.5 pl-1.5 pr-4 py-1.5 rounded-full min-w-0"
+            style={{
+              background: "rgba(255,255,255,0.08)",
+              backdropFilter: "blur(20px)",
+              WebkitBackdropFilter: "blur(20px)",
+              border: "1px solid rgba(255,255,255,0.14)",
+              boxShadow: "0 8px 24px rgba(0,0,0,0.28)",
+            }}
+          >
             <motion.button
-              whileHover={{ scale: 1.08 }}
+              whileHover={{ scale: 1.06 }}
               whileTap={{ scale: 0.92 }}
               onClick={() => navigate(-1)}
               aria-label="Go back"
-              className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 cursor-pointer"
-              style={{
-                background: "rgba(255,255,255,0.07)",
-                border: "1px solid rgba(255,255,255,0.08)",
-              }}
+              className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 cursor-pointer bg-white/[0.08] hover:bg-white/[0.14]"
             >
-              <ArrowLeft className="w-4 h-4 text-white/75" />
+              <ArrowLeft className="w-4 h-4 text-white/85" />
             </motion.button>
             <h1
-              className="text-lg font-bold text-white truncate"
+              className="text-base sm:text-lg font-bold text-white truncate"
               style={{ fontFamily: "'Outfit', sans-serif", letterSpacing: "0.01em" }}
             >
               Settings
@@ -456,10 +454,11 @@ export const Settings: React.FC = () => {
           </div>
           {sleepCountdown && (
             <span
-              className="text-xs font-semibold px-2.5 py-1 rounded-full shrink-0"
+              className="pointer-events-auto text-xs font-semibold px-3 py-1.5 rounded-full shrink-0 backdrop-blur-xl"
               style={{
-                background: "rgba(var(--accent-rgb), 0.14)",
+                background: "rgba(var(--accent-rgb), 0.16)",
                 color: "var(--accent)",
+                border: "1px solid rgba(var(--accent-rgb), 0.30)",
               }}
             >
               ⏱ {sleepCountdown}
@@ -953,13 +952,13 @@ export const Settings: React.FC = () => {
                 value={customImageUrlInput}
                 onChange={(e) => setCustomImageUrlInput(e.target.value)}
                 placeholder="Or paste animated GIF / image URL..."
-                className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-white/[0.06] border border-white/10 text-xs sm:text-sm text-white placeholder:text-white/35 outline-none focus:border-[var(--accent)]"
+                className="flex-1 min-w-0 px-4 py-2.5 rounded-full bg-white/[0.08] backdrop-blur-xl border border-white/[0.14] text-xs sm:text-sm text-white placeholder:text-white/40 outline-none focus:border-[var(--accent)]"
               />
               <button
                 type="button"
                 onClick={handleApplyCustomUrl}
                 disabled={!customImageUrlInput.trim()}
-                className="px-4 py-2.5 rounded-xl text-xs font-bold text-black disabled:opacity-40 cursor-pointer shrink-0"
+                className="px-4 py-2.5 rounded-full text-xs font-bold text-black disabled:opacity-40 cursor-pointer shrink-0"
                 style={{ background: "var(--accent)" }}
               >
                 Use URL
@@ -1033,7 +1032,7 @@ export const Settings: React.FC = () => {
               onChange={(e) => setEditFirstName(e.target.value)}
               placeholder="First name"
               maxLength={30}
-              className="w-full px-4 py-3 rounded-xl text-white text-sm outline-none bg-white/[0.07] border border-white/15 focus:border-[var(--accent)]"
+              className="w-full px-4 py-3 rounded-full text-white text-sm outline-none bg-white/[0.08] backdrop-blur-xl border border-white/[0.14] focus:border-[var(--accent)]"
               onKeyDown={(e) => { if (e.key === "Enter") handleSaveDisplayName(); }}
               autoFocus
             />
@@ -1043,7 +1042,7 @@ export const Settings: React.FC = () => {
               onChange={(e) => setEditLastName(e.target.value)}
               placeholder="Last name"
               maxLength={30}
-              className="w-full px-4 py-3 rounded-xl text-white text-sm outline-none bg-white/[0.07] border border-white/15 focus:border-[var(--accent)]"
+              className="w-full px-4 py-3 rounded-full text-white text-sm outline-none bg-white/[0.08] backdrop-blur-xl border border-white/[0.14] focus:border-[var(--accent)]"
               onKeyDown={(e) => { if (e.key === "Enter") handleSaveDisplayName(); }}
             />
           </div>
@@ -1086,7 +1085,7 @@ export const Settings: React.FC = () => {
               value={deleteConfirmText}
               onChange={(e) => setDeleteConfirmText(e.target.value)}
               placeholder="Type RESET"
-              className="w-full px-4 py-3 rounded-xl text-white text-sm outline-none bg-red-500/10 border border-red-500/25"
+              className="w-full px-4 py-3 rounded-full text-white text-sm outline-none bg-red-500/10 backdrop-blur-xl border border-red-500/30"
             />
           </div>
           <button
@@ -1227,7 +1226,7 @@ export const Settings: React.FC = () => {
             onChange={(e) => setReportText(e.target.value)}
             placeholder="Describe the issue you're experiencing…"
             rows={4}
-            className="w-full px-4 py-3 rounded-xl text-white text-sm outline-none resize-none bg-white/[0.07] border border-white/15"
+            className="w-full px-4 py-3 rounded-2xl text-white text-sm outline-none resize-none bg-white/[0.08] backdrop-blur-xl border border-white/[0.14]"
           />
           <button
             type="button"

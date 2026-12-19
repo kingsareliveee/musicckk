@@ -78,7 +78,7 @@ export const PlaylistShareModal: React.FC<PlaylistShareModalProps> = ({
               <strong className="text-white">Import Playlist</strong> to add this playlist to their library.
             </p>
 
-            <div className="p-3.5 rounded-xl bg-[#121212] border border-white/15 mb-4">
+            <div className="p-3.5 rounded-2xl bg-white/[0.08] backdrop-blur-xl border border-white/[0.14] mb-4">
               <code className="block text-xs sm:text-sm font-mono text-[#1DB954] break-all select-all leading-relaxed">
                 {shareCode}
               </code>

@@ -273,7 +273,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
                   placeholder="e.g. Anuj"
                   value={firstName}
                   onChange={(e) => setFirstName(e.target.value)}
-                  className="w-full px-4 py-3 rounded-xl bg-[#121212] border border-white/15 text-white placeholder:text-white/35 focus:outline-none focus:border-[#1DB954] transition-colors text-sm"
+                  className="w-full px-4 py-3 rounded-full bg-white/[0.08] backdrop-blur-xl border border-white/[0.14] text-white placeholder:text-white/40 focus:outline-none focus:border-[#1DB954] transition-colors text-sm"
                 />
               </div>
 
@@ -288,7 +288,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
                   placeholder="e.g. Sharma"
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
-                  className="w-full px-4 py-3 rounded-xl bg-[#121212] border border-white/15 text-white placeholder:text-white/35 focus:outline-none focus:border-[#1DB954] transition-colors text-sm"
+                  className="w-full px-4 py-3 rounded-full bg-white/[0.08] backdrop-blur-xl border border-white/[0.14] text-white placeholder:text-white/40 focus:outline-none focus:border-[#1DB954] transition-colors text-sm"
                 />
               </div>
             </div>
@@ -360,32 +360,44 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
   }
 
   return (
-    <div className="h-dvh w-full bg-[#121212] text-white flex flex-col overflow-hidden">
-      {/* Sticky Top Header */}
-      <header className="shrink-0 z-30 bg-[#121212]/95 backdrop-blur-xl border-b border-white/10">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-4 flex flex-col gap-4">
+    <div className="h-dvh w-full bg-[#121212] text-white flex flex-col overflow-hidden relative">
+      {/* Subtle ambient background glow so floating cylinder pills look crisp */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0"
+        style={{
+          background:
+            "radial-gradient(65% 45% at 20% 0%, rgba(var(--accent-rgb),0.12) 0%, transparent 70%)",
+        }}
+      />
+
+      {/* Transparent Top Header with Frosted Floating Pills */}
+      <header className="shrink-0 z-30 bg-transparent relative">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-3 flex flex-col gap-3.5">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2.5 mb-1.5 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap mb-2">
                 {existingProfile?.firstName && selected.length >= 3 && (
                   <button
                     type="button"
                     onClick={() => navigate("/")}
                     aria-label="Back to Home"
-                    className="p-1.5 rounded-full bg-white/5 hover:bg-white/10 text-white/70 hover:text-white transition-colors"
+                    className="p-2 rounded-full bg-white/[0.08] backdrop-blur-xl border border-white/[0.14] hover:bg-white/[0.14] text-white/80 hover:text-white transition-colors"
                   >
                     <ArrowLeft className="w-4 h-4" />
                   </button>
                 )}
-                <BrandLogo size={24} />
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-[#1DB954]">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Hi {firstName.trim()} • Personalize Musick
-                </span>
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.08] backdrop-blur-xl border border-white/[0.14]">
+                  <BrandLogo size={20} />
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-[#1DB954]">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Hi {firstName.trim()} • Personalize Musick
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() => setStep("name")}
-                  className="text-xs text-white/55 hover:text-white underline ml-1 cursor-pointer"
+                  className="px-3 py-1.5 rounded-full bg-white/[0.08] backdrop-blur-xl border border-white/[0.12] text-xs font-medium text-white/75 hover:text-white hover:bg-white/[0.14] cursor-pointer transition-colors"
                 >
                   Edit name
                 </button>
@@ -399,9 +411,9 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
             </div>
           </div>
 
-          {/* Search Input */}
+          {/* Search Cylinder Input — no dark rectangular wrapper */}
           <div className="relative max-w-md">
-            <Search className="w-4 h-4 text-white/50 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-white/50 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={query}
@@ -415,10 +427,10 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
               }}
               placeholder="Search artists..."
               aria-label="Search artists"
-              className="w-full pl-10 pr-10 py-2.5 rounded-full bg-[#181818] border border-white/15 text-sm text-white placeholder:text-white/45 focus:outline-none focus:border-[#1DB954] transition-colors"
+              className="w-full pl-11 pr-10 py-2.5 rounded-full bg-white/[0.08] backdrop-blur-xl border border-white/[0.14] text-sm text-white placeholder:text-white/45 focus:outline-none focus:border-[#1DB954] transition-colors shadow-[0_8px_24px_rgba(0,0,0,0.28)]"
             />
             {loading && (
-              <Loader2 className="w-4 h-4 text-[#1DB954] animate-spin absolute right-3.5 top-1/2 -translate-y-1/2" />
+              <Loader2 className="w-4 h-4 text-[#1DB954] animate-spin absolute right-4 top-1/2 -translate-y-1/2" />
             )}
           </div>
 
@@ -436,10 +448,10 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
                     setActiveGenre(genre);
                     setArtists(buildGenreArtistList(genre, selected));
                   }}
-                  className={`px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                  className={`px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all cursor-pointer backdrop-blur-xl ${
                     isActive
                       ? "bg-[#1DB954] text-black shadow-[0_0_16px_rgba(29,185,84,0.35)]"
-                      : "bg-[#181818] text-white/75 border border-white/10 hover:bg-white/10 hover:text-white"
+                      : "bg-white/[0.08] text-white/80 border border-white/[0.12] hover:bg-white/[0.14] hover:text-white"
                   }`}
                 >
                   {genre}
@@ -538,9 +550,18 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
         )}
       </main>
 
-      {/* Sticky Bottom Action Bar */}
-      <footer className="fixed bottom-0 inset-x-0 z-40 bg-[#181818]/95 backdrop-blur-xl border-t border-white/10">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
+      {/* Floating Capsule Action Bar */}
+      <footer className="fixed bottom-3 inset-x-3 z-40 pointer-events-none flex justify-center">
+        <div
+          className="pointer-events-auto w-full max-w-2xl rounded-full px-4 py-2.5 flex items-center justify-between gap-3"
+          style={{
+            background: "rgba(18, 18, 22, 0.88)",
+            backdropFilter: "blur(28px) saturate(180%)",
+            WebkitBackdropFilter: "blur(28px) saturate(180%)",
+            border: "1px solid rgba(255, 255, 255, 0.14)",
+            boxShadow: "0 12px 36px rgba(0, 0, 0, 0.65)",
+          }}
+        >
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex items-center -space-x-2.5 overflow-hidden">
               {selected.slice(0, 6).map((s) => (

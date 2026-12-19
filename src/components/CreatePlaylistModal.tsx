@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -13,15 +13,16 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({ isOpen
   const [name, setName] = useState('');
   const { createNewPlaylist } = usePlaylists();
 
-  useEffect(() => {
-    if (isOpen) setName('');
-  }, [isOpen]);
+  const handleClose = () => {
+    setName('');
+    onClose();
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
     await createNewPlaylist(name.trim());
-    onClose();
+    handleClose();
   };
 
   if (typeof document === 'undefined') return null;
@@ -63,7 +64,7 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({ isOpen
               <motion.button
                 whileHover={{ scale: 1.1 }}
                 whileTap={{ scale: 0.9 }}
-                onClick={onClose}
+                onClick={handleClose}
                 className="w-7 h-7 rounded-full flex items-center justify-center text-white/40 hover:text-white transition-colors"
                 style={{ background: "rgba(255,255,255,0.07)" }}
               >
@@ -84,19 +85,17 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({ isOpen
                   placeholder="My Playlist #1"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full px-4 py-3 rounded-xl text-white text-sm outline-none transition-all"
+                  className="w-full px-4 py-3 rounded-full text-white text-sm outline-none transition-all bg-white/[0.08] backdrop-blur-xl border border-white/[0.14]"
                   style={{
-                    background: "rgba(255,255,255,0.05)",
-                    border: "1px solid rgba(255,255,255,0.08)",
                     caretColor: "var(--accent)",
                     fontFamily: "'Inter', sans-serif",
                   }}
                   onFocus={(e) => {
-                    e.currentTarget.style.border = "1px solid rgba(var(--accent-rgb),0.40)";
-                    e.currentTarget.style.boxShadow = "0 0 0 3px rgba(var(--accent-rgb),0.08)";
+                    e.currentTarget.style.border = "1px solid rgba(var(--accent-rgb),0.50)";
+                    e.currentTarget.style.boxShadow = "0 0 0 3px rgba(var(--accent-rgb),0.10)";
                   }}
                   onBlur={(e) => {
-                    e.currentTarget.style.border = "1px solid rgba(255,255,255,0.08)";
+                    e.currentTarget.style.border = "1px solid rgba(255,255,255,0.14)";
                     e.currentTarget.style.boxShadow = "none";
                   }}
                 />
@@ -105,7 +104,7 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({ isOpen
               <div className="flex items-center justify-end gap-3">
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={handleClose}
                   className="px-5 py-2.5 rounded-full text-sm font-semibold text-white/50 hover:text-white transition-colors"
                 >
                   Cancel

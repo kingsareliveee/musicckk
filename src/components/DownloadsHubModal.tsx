@@ -409,7 +409,7 @@ export const DownloadsHubModal: React.FC<DownloadsHubModalProps> = ({
                     placeholder="Paste alphanumeric playlist code here..."
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
-                    className="w-full px-4 py-3 rounded-xl bg-[#18181c] border border-white/15 text-xs sm:text-sm font-mono text-white placeholder:text-white/35 focus:outline-none focus:border-[var(--accent)]"
+                    className="w-full px-4 py-3 rounded-2xl bg-white/[0.08] backdrop-blur-xl border border-white/[0.14] text-xs sm:text-sm font-mono text-white placeholder:text-white/40 focus:outline-none focus:border-[var(--accent)]"
                   />
                   {error && <p className="text-xs text-red-400">{error}</p>}
                   <button

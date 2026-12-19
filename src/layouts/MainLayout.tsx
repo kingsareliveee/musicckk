@@ -81,29 +81,39 @@ export const MainLayout: React.FC = () => {
           }}
         />
 
-        {/* Mobile sticky header */}
-        <div
-          className="md:hidden sticky top-0 left-0 right-0 z-50 flex items-center justify-between px-4 py-3.5"
-          style={{
-            background: "rgba(18,18,18,0.92)",
-            backdropFilter: "blur(24px)",
-            borderBottom: "1px solid rgba(255,255,255,0.06)",
-          }}
-        >
+        {/* Mobile floating header — transparent wrapper, frosted glass pills */}
+        <div className="md:hidden sticky top-0 left-0 right-0 z-50 flex items-center justify-between px-4 pt-3 pb-2 bg-transparent pointer-events-none">
           <button
             type="button"
             onClick={() => navigate("/")}
-            className="flex items-center gap-2.5 min-w-0 cursor-pointer"
+            className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-full min-w-0 cursor-pointer transition-all hover:bg-white/[0.12]"
+            style={{
+              background: "rgba(255,255,255,0.08)",
+              backdropFilter: "blur(20px)",
+              WebkitBackdropFilter: "blur(20px)",
+              border: "1px solid rgba(255,255,255,0.14)",
+              boxShadow: "0 8px 24px rgba(0,0,0,0.28)",
+            }}
           >
-            <BrandLogo size={26} spin={false} />
+            <BrandLogo size={24} spin={false} />
             <span
               className="font-bold tracking-[0.15em] text-white uppercase truncate"
-              style={{ fontSize: 15, fontFamily: "'Outfit', sans-serif" }}
+              style={{ fontSize: 13, fontFamily: "'Outfit', sans-serif" }}
             >
               MUSICK
             </span>
           </button>
-          <div className="flex items-center gap-2">
+
+          <div
+            className="pointer-events-auto inline-flex items-center gap-1 p-1 rounded-full"
+            style={{
+              background: "rgba(255,255,255,0.08)",
+              backdropFilter: "blur(20px)",
+              WebkitBackdropFilter: "blur(20px)",
+              border: "1px solid rgba(255,255,255,0.14)",
+              boxShadow: "0 8px 24px rgba(0,0,0,0.28)",
+            }}
+          >
             <button
               type="button"
               onClick={() => {
@@ -112,7 +122,7 @@ export const MainLayout: React.FC = () => {
               }}
               aria-label="Downloads & Import"
               title="Downloads & Import"
-              className="p-2 rounded-full bg-white/5 hover:bg-white/10 text-white/80 cursor-pointer"
+              className="p-2 rounded-full hover:bg-white/10 text-white/85 cursor-pointer"
             >
               <Download className="w-4 h-4" />
             </button>
@@ -121,7 +131,7 @@ export const MainLayout: React.FC = () => {
               onClick={handleRefreshRecommendations}
               aria-label="Refresh Recommendations"
               title="Refresh"
-              className="p-2 rounded-full bg-white/5 hover:bg-white/10 text-white/80 cursor-pointer"
+              className="p-2 rounded-full hover:bg-white/10 text-white/85 cursor-pointer"
             >
               <RefreshCw
                 className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`}
@@ -130,13 +140,13 @@ export const MainLayout: React.FC = () => {
           </div>
         </div>
 
-        {/* Desktop Top Bar */}
-        <header className="hidden md:flex items-center justify-between px-8 py-3.5 relative z-20 border-b border-white/[0.06] bg-[#121212]/70 backdrop-blur-xl">
+        {/* Desktop Top Bar — transparent with frosted floating pills */}
+        <header className="hidden md:flex items-center justify-between px-8 py-3.5 relative z-20 bg-transparent">
           <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => navigate("/onboarding")}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#181818] hover:bg-white/10 text-white/85 border border-white/10 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-xl text-white/90 border border-white/[0.14] transition-colors cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5 text-[#1DB954]" />
               Edit Artists
@@ -147,7 +157,7 @@ export const MainLayout: React.FC = () => {
                 setDownloadsInitialTab("offline");
                 setShowDownloadsModal(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#181818] hover:bg-white/10 text-white/85 border border-white/10 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-xl text-white/90 border border-white/[0.14] transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 text-[#1DB954]" />
               Downloads &amp; Import
@@ -156,7 +166,7 @@ export const MainLayout: React.FC = () => {
               type="button"
               onClick={handleRefreshRecommendations}
               disabled={refreshing}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#181818] hover:bg-white/10 text-white/85 border border-white/10 transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-xl text-white/90 border border-white/[0.14] transition-colors cursor-pointer disabled:opacity-50"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`}
@@ -169,7 +179,7 @@ export const MainLayout: React.FC = () => {
             type="button"
             onClick={() => navigate("/settings?sheet=avatar")}
             title="Edit animated avatar & settings"
-            className="inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full bg-[#181818] hover:bg-white/10 border border-white/10 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 pl-1.5 pr-3.5 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-xl border border-white/[0.14] transition-colors cursor-pointer"
           >
             <UserAvatar
               name={displayName}

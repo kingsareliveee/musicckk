@@ -16,6 +16,9 @@ const corsHeaders = {
 // 1. Strict Title Normalization & Anti-Duplicate Utilities (Mandatory Rules)
 // ---------------------------------------------------------------------------
 
+const TRAILING_VERSION_REGEX =
+  /\b(remix|reverb|slowed|sped up|lofi|lo fi|acoustic|unplugged|instrumental|karaoke|cover|live|version|radio edit|extended|8d|official audio|official video|lyric video|lyrical)\b/gi;
+
 export function normalizeTitle(title: string): string {
   if (!title) return "";
   return title
@@ -28,6 +31,8 @@ export function normalizeTitle(title: string): string {
     .replace(/\s*[-|/].*$/, "")
     // Remove all punctuation
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    // Strip trailing version keywords
+    .replace(TRAILING_VERSION_REGEX, " ")
     // Collapse multiple spaces into one
     .replace(/\s+/g, " ")
     .trim();

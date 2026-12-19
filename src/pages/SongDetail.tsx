@@ -27,6 +27,7 @@ import {
 import toast from "react-hot-toast";
 import { getSongById, searchSongs } from "../lib/jiosaavn";
 import { getOptimizedImageUrl } from "../utils/imageOptimizer";
+import { buildBlockedTitleSet, filterUniqueTitleTracks } from "../utils/trackNormalization";
 
 const SyncedLyrics = lazy(() =>
   import("../components/SyncedLyrics").then((m) => ({ default: m.SyncedLyrics }))
@@ -115,9 +116,13 @@ export const SongDetail: React.FC = () => {
       try {
         const cleanArtist = song.artist.replace(/\s*-Topic/gi, "").trim();
         const songsList = await searchSongs(cleanArtist, 14);
-        setRelatedSongs(
-          songsList.filter((s: Song) => s.videoId !== song.videoId).slice(0, 6),
+        const blocked = buildBlockedTitleSet([song.title]);
+        const filtered = filterUniqueTitleTracks(
+          songsList,
+          blocked,
+          new Set([song.videoId])
         );
+        setRelatedSongs(filtered.slice(0, 6));
       } catch (err) {
         console.error("Failed to load related songs:", err);
       } finally {

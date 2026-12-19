@@ -120,7 +120,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setIsBuffering: (isBuffering) => set({ isBuffering }),
 
   setQueue: (queue) => {
-    set({ queue });
+    const { currentSong } = get();
+    const blocked = buildBlockedTitleSet([currentSong?.title]);
+    const existingIds = new Set<string>(
+      currentSong?.videoId ? [currentSong.videoId] : []
+    );
+    const cleaned = filterUniqueTitleTracks(queue, blocked, existingIds);
+    set({ queue: cleaned });
     setTimeout(() => {
       get().replenishQueueIfNeeded();
     }, 100);

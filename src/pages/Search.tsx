@@ -17,6 +17,7 @@ import Fuse from "fuse.js";
 import { GlassCard } from "../components/GlassCard";
 import { usePlayerStore, type Song } from "../store/usePlayerStore";
 import { searchAll } from "../lib/jiosaavn";
+import { buildBlockedTitleSet, filterUniqueTitleTracks } from "../utils/trackNormalization";
 
 interface RecentSearchItem {
   id: string;
@@ -356,8 +357,25 @@ export const Search: React.FC = () => {
     overrideQueue?: Song[],
   ) => {
     setCurrentSong(song);
-    const activeQueue = overrideQueue || results?.songs || [];
-    setQueue(activeQueue.slice(index + 1));
+
+    if (overrideQueue) {
+      const blocked = buildBlockedTitleSet([song.title, query]);
+      const filtered = filterUniqueTitleTracks(
+        overrideQueue.slice(index + 1),
+        blocked,
+        new Set([song.videoId])
+      );
+      setQueue(filtered);
+    } else {
+      // Never queue raw search results (which share the searched song title like "Loser").
+      // Start fresh song radio from related/similar-artist tracks instead.
+      const blocked = buildBlockedTitleSet([song.title, query]);
+      const radioQueue =
+        lastRelatedArtistRef.current === song.artist && relatedSongs.length > 0
+          ? filterUniqueTitleTracks(relatedSongs, blocked, new Set([song.videoId]))
+          : [];
+      setQueue(radioQueue);
+    }
 
     // Save to rich recent searches
     const updated = saveRecentItem({

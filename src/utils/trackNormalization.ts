@@ -9,6 +9,9 @@
  *  - Duplicate track keys or IDs
  */
 
+const TRAILING_VERSION_REGEX =
+  /\b(remix|reverb|slowed|sped up|lofi|lo fi|acoustic|unplugged|instrumental|karaoke|cover|live|version|radio edit|extended|8d|official audio|official video|lyric video|lyrical)\b/gi;
+
 export function normalizeTitle(title: string | undefined | null): string {
   if (!title) return "";
   return title
@@ -19,8 +22,10 @@ export function normalizeTitle(title: string | undefined | null): string {
     .replace(/\[[^\]]*\]/g, " ")
     // Strip suffixes after -, |, or /
     .replace(/\s*[-|/].*$/, "")
-    // Remove all punctuation (Unicode-safe for Latin & non-Latin scripts)
+    // Remove all punctuation (Unicode-safe)
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    // Strip trailing version keywords even without brackets/hyphens
+    .replace(TRAILING_VERSION_REGEX, " ")
     // Collapse multiple spaces into one
     .replace(/\s+/g, " ")
     .trim();

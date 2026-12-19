@@ -10,6 +10,7 @@ import { useLikedSongs } from "../hooks/useLikedSongs";
 import { usePlaylists } from "../hooks/usePlaylists";
 import { usePlayerStore, type Song } from "../store/usePlayerStore";
 import { useAuth } from "../hooks/useAuth";
+import { useSettingsStore } from "../store/useSettingsStore";
 import {
   Play,
   Pause,
@@ -128,6 +129,12 @@ export const Home: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useAuth();
+  const showRecentlyPlayed = useSettingsStore((s) => s.recentlyPlayed);
+  const personalised = useSettingsStore((s) => s.personalised);
+  const discoverMode = useSettingsStore((s) => s.discoverMode);
+  const useHistoryPref = useSettingsStore((s) => s.useHistory);
+  const preferSimilar = useSettingsStore((s) => s.preferSimilar);
+  const avoidRecent = useSettingsStore((s) => s.avoidRecent);
   const { recentlyPlayed } = useRecentlyPlayed();
   const { likedSongs } = useLikedSongs();
   const { playlists, getShareCode } = usePlaylists();
@@ -164,8 +171,13 @@ export const Home: React.FC = () => {
     () => [
       "home-music-engine",
       seedArtists.map((a) => a.artist_name).join(","),
+      personalised,
+      discoverMode,
+      useHistoryPref,
+      preferSimilar,
+      avoidRecent,
     ],
-    [seedArtists]
+    [seedArtists, personalised, discoverMode, useHistoryPref, preferSimilar, avoidRecent]
   );
 
   const { data: homeEngineData, isLoading: engineLoading } =
@@ -181,7 +193,10 @@ export const Home: React.FC = () => {
             .slice(0, 8)
             .map((s) => ({ track: s.title, artist: s.artist })),
           hiddenTrackKeys: hiddenKeys,
-          recentTrackTitles: recentlyPlayed.slice(0, 20).map((s) => s.title),
+          recentTrackTitles:
+            useHistoryPref || avoidRecent
+              ? recentlyPlayed.slice(0, 20).map((s) => s.title)
+              : [],
         });
       },
       staleTime: 15 * 60 * 1000,
@@ -468,7 +483,7 @@ export const Home: React.FC = () => {
       </motion.section>
 
       {/* ── Continue Listening ────────────────────────── */}
-      {recentlyPlayed.length > 0 && (
+      {showRecentlyPlayed && recentlyPlayed.length > 0 && (
         <section>
           <SectionHeader
             icon={<Clock className="w-4 h-4" />}
@@ -735,7 +750,7 @@ export const Home: React.FC = () => {
                   imageUrl={
                     playlist.songs && playlist.songs.length > 0
                       ? playlist.songs[0].thumbnail
-                      : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=250&q=75&auto=format&fit=crop"
+                      : "/favicon.png"
                   }
                 />
               </motion.div>

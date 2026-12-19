@@ -1,4 +1,5 @@
 import React, { useState, useEffect, lazy, Suspense } from "react";
+import { createPortal } from "react-dom";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   Play,
@@ -28,6 +29,7 @@ import toast from "react-hot-toast";
 import { getSongById, searchSongs } from "../lib/jiosaavn";
 import { getOptimizedImageUrl } from "../utils/imageOptimizer";
 import { buildBlockedTitleSet, filterUniqueTitleTracks } from "../utils/trackNormalization";
+import { useSettingsStore } from "../store/useSettingsStore";
 
 const SyncedLyrics = lazy(() =>
   import("../components/SyncedLyrics").then((m) => ({ default: m.SyncedLyrics }))
@@ -62,6 +64,12 @@ export const SongDetail: React.FC = () => {
   } = usePlayerStore();
 
   const { isLiked, toggleLike } = useLikedSongs();
+  const autoLyrics = useSettingsStore((s) => s.autoLyrics);
+  const [lyricsVisible, setLyricsVisible] = useState(autoLyrics);
+
+  useEffect(() => {
+    setLyricsVisible(autoLyrics);
+  }, [autoLyrics, videoId]);
 
   // Load song details
   useEffect(() => {
@@ -260,71 +268,75 @@ export const SongDetail: React.FC = () => {
   return (
     <div className="flex flex-col gap-10 md:gap-14 max-w-5xl pb-16 relative">
       {/* ── Share Menu Modal ─────────────────────────────────────── */}
-      <AnimatePresence>
-        {showShareMenu && (
-          <>
-            <motion.div
-              className="fixed inset-0 z-[200] bg-black/60 backdrop-blur-sm"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setShowShareMenu(false)}
-            />
-            <motion.div
-              className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[201] w-[90vw] max-w-sm rounded-3xl p-5 flex flex-col gap-4"
-              style={{
-                background: "rgba(18,18,18,0.98)",
-                border: "1px solid rgba(255,255,255,0.08)",
-                boxShadow: "0 24px 80px rgba(0,0,0,0.8)",
-              }}
-              initial={{ opacity: 0, y: 40, scale: 0.95 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 40, scale: 0.95 }}
-              transition={{ type: "spring", stiffness: 400, damping: 35 }}
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-white text-base">Share</span>
-                <button
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {showShareMenu && (
+              <>
+                <motion.div
+                  className="fixed inset-0 z-[240] bg-black/60 backdrop-blur-sm"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
                   onClick={() => setShowShareMenu(false)}
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-white/40 hover:text-white transition-colors"
-                  style={{ background: "rgba(255,255,255,0.06)" }}
+                />
+                <motion.div
+                  className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[250] w-[90vw] max-w-sm rounded-3xl p-5 flex flex-col gap-4 max-h-[85dvh] overflow-y-auto"
+                  style={{
+                    background: "rgba(18,18,18,0.98)",
+                    border: "1px solid rgba(255,255,255,0.08)",
+                    boxShadow: "0 24px 80px rgba(0,0,0,0.8)",
+                  }}
+                  initial={{ opacity: 0, y: 40, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 40, scale: 0.95 }}
+                  transition={{ type: "spring", stiffness: 400, damping: 35 }}
                 >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {shareLinks.map((link) => (
-                  <a
-                    key={link.label}
-                    href={link.onClick ? undefined : link.url}
-                    target={link.onClick ? undefined : "_blank"}
-                    rel="noopener noreferrer"
-                    onClick={link.onClick}
-                    className="flex items-center gap-3 p-3 rounded-2xl cursor-pointer transition-all hover:bg-white/8 active:scale-95"
-                    style={{
-                      background: "rgba(255,255,255,0.04)",
-                      border: "1px solid rgba(255,255,255,0.06)",
-                    }}
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-white text-base">Share</span>
+                    <button
+                      onClick={() => setShowShareMenu(false)}
+                      className="w-7 h-7 rounded-full flex items-center justify-center text-white/40 hover:text-white transition-colors"
+                      style={{ background: "rgba(255,255,255,0.06)" }}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {shareLinks.map((link) => (
+                      <a
+                        key={link.label}
+                        href={link.onClick ? undefined : link.url}
+                        target={link.onClick ? undefined : "_blank"}
+                        rel="noopener noreferrer"
+                        onClick={link.onClick}
+                        className="flex items-center gap-3 p-3 rounded-2xl cursor-pointer transition-all hover:bg-white/8 active:scale-95"
+                        style={{
+                          background: "rgba(255,255,255,0.04)",
+                          border: "1px solid rgba(255,255,255,0.06)",
+                        }}
+                      >
+                        <span className="text-xl">{link.icon}</span>
+                        <span className="text-sm font-semibold text-white/80">
+                          {link.label}
+                        </span>
+                      </a>
+                    ))}
+                  </div>
+                  <button
+                    onClick={handleCopyLink}
+                    className="flex items-center justify-center gap-2.5 w-full py-3 rounded-2xl text-sm font-bold text-black transition-all active:scale-98"
+                    style={{ background: "var(--accent)" }}
                   >
-                    <span className="text-xl">{link.icon}</span>
-                    <span className="text-sm font-semibold text-white/80">
-                      {link.label}
-                    </span>
-                  </a>
-                ))}
-              </div>
-              <button
-                onClick={handleCopyLink}
-                className="flex items-center justify-center gap-2.5 w-full py-3 rounded-2xl text-sm font-bold text-black transition-all active:scale-98"
-                style={{ background: "var(--accent)" }}
-              >
-                <Copy className="w-4 h-4" />
-                Copy Link
-              </button>
-            </motion.div>
-          </>
+                    <Copy className="w-4 h-4" />
+                    Copy Link
+                  </button>
+                </motion.div>
+              </>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
 
       {/* ── Spotify style Blurred Cover Backdrop ───────────────────── */}
       <div className="absolute top-0 left-0 right-0 h-[600px] overflow-hidden pointer-events-none z-0 rounded-b-[40px]">
@@ -504,9 +516,34 @@ export const SongDetail: React.FC = () => {
 
       {/* ── Spotify Lyrics Section ─────────────────────────────────── */}
       <div className="relative z-10 w-full">
-        <Suspense fallback={<div className="h-32 skeleton rounded-2xl" />}>
-          <SyncedLyrics song={song} isCurrentSong={isCurrentSong} />
-        </Suspense>
+        {lyricsVisible ? (
+          <Suspense fallback={<div className="h-32 skeleton rounded-2xl" />}>
+            <SyncedLyrics song={song} isCurrentSong={isCurrentSong} />
+          </Suspense>
+        ) : (
+          <div
+            className="p-6 rounded-3xl flex items-center justify-between gap-4"
+            style={{
+              background: "rgba(255,255,255,0.03)",
+              border: "1px solid rgba(255,255,255,0.07)",
+            }}
+          >
+            <div>
+              <p className="text-sm font-semibold text-white">Lyrics hidden</p>
+              <p className="text-xs text-white/45 mt-0.5">
+                Auto-show lyrics is turned off in Settings
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLyricsVisible(true)}
+              className="px-4 py-2 rounded-full text-xs font-bold text-black cursor-pointer shrink-0"
+              style={{ background: "var(--accent)" }}
+            >
+              Show Lyrics
+            </button>
+          </div>
+        )}
       </div>
 
       {/* ── Related Songs (More Like This) Section ──────────────────────────── */}

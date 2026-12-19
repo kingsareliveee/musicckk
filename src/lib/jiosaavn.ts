@@ -1,4 +1,10 @@
 import type { Song } from "../store/usePlayerStore";
+import {
+  isOnCellularNetwork,
+  useSettingsStore,
+  type AudioQualityOption,
+  type DownloadQualityOption,
+} from "../store/useSettingsStore";
 
 const JIOSAAVN_BASE_URL = "https://jiosaavnapi-six.vercel.app";
 
@@ -60,9 +66,36 @@ function pickImage(images?: JioImage[]): string {
   return images[images.length - 1]?.url || images[0]?.url || "";
 }
 
-function pickDownloadUrl(urls?: JioDownload[]): string {
+function getQualityPreferenceOrder(
+  quality: AudioQualityOption | DownloadQualityOption
+): string[] {
+  switch (quality) {
+    case "Data Saver":
+      return ["48kbps", "96kbps", "12kbps", "160kbps", "320kbps"];
+    case "Normal":
+      return ["160kbps", "96kbps", "320kbps", "48kbps", "12kbps"];
+    case "Very High":
+    case "High":
+    default:
+      return ["320kbps", "160kbps", "96kbps", "48kbps", "12kbps"];
+  }
+}
+
+function resolveEffectiveStreamingQuality(): AudioQualityOption {
+  const { audioQuality, wifiOnlyHighQuality } = useSettingsStore.getState();
+  if (audioQuality === "High" && wifiOnlyHighQuality && isOnCellularNetwork()) {
+    return "Normal";
+  }
+  return audioQuality;
+}
+
+function pickDownloadUrl(
+  urls?: JioDownload[],
+  qualityOverride?: AudioQualityOption | DownloadQualityOption
+): string {
   if (!Array.isArray(urls) || urls.length === 0) return "";
-  const preferred = ["320kbps", "160kbps", "96kbps", "48kbps", "12kbps"];
+  const effective = qualityOverride || resolveEffectiveStreamingQuality();
+  const preferred = getQualityPreferenceOrder(effective);
   for (const q of preferred) {
     const found = urls.find((u) => u.quality === q && u.url);
     if (found?.url) return found.url;
@@ -224,31 +257,51 @@ export async function searchAll(query: string): Promise<{
   return { songs, playlists, artists };
 }
 
-export async function getSongById(id: string): Promise<Song | null> {
+export async function getSongById(
+  id: string,
+  qualityOverride?: AudioQualityOption | DownloadQualityOption
+): Promise<Song | null> {
   if (!id) return null;
+
+  const normalizeWithQuality = (item: JioSongItem): Song => {
+    const base = normalizeSong(item);
+    return {
+      ...base,
+      streamUrl: pickDownloadUrl(item.downloadUrl, qualityOverride) || base.streamUrl,
+    };
+  };
 
   // 1. Try primary endpoint: /api/songs?id=...
   try {
     const data = await fetchJson(`/api/songs?id=${encodeURIComponent(id)}`);
     const results = extractResults(data) as JioSongItem[];
-    if (results.length > 0) return normalizeSong(results[0]);
+    if (results.length > 0) return normalizeWithQuality(results[0]);
 
     const payload = data as { data?: unknown };
     const single =
       payload.data && !Array.isArray(payload.data) ? payload.data : null;
     if (single && typeof single === "object") {
-      return normalizeSong(single as JioSongItem);
+      return normalizeWithQuality(single as JioSongItem);
     }
   } catch {
     // 2. Fallback: try /api/songs?ids=... if primary endpoint returned error
     try {
       const data = await fetchJson(`/api/songs?ids=${encodeURIComponent(id)}`);
       const results = extractResults(data) as JioSongItem[];
-      if (results.length > 0) return normalizeSong(results[0]);
+      if (results.length > 0) return normalizeWithQuality(results[0]);
     } catch {}
   }
 
   return null;
+}
+
+export function clearJioSaavnMemoryCache(): void {
+  apiResponseCache.clear();
+  apiInFlightRequests.clear();
+  memoryPopularCache = null;
+  try {
+    localStorage.removeItem(POPULAR_CACHE_KEY);
+  } catch {}
 }
 
 export async function getPlaylistById(id: string): Promise<{

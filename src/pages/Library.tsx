@@ -369,7 +369,7 @@ export const Library: React.FC = () => {
                       imageUrl={
                         playlist.songs && playlist.songs.length > 0
                           ? playlist.songs[0].thumbnail
-                          : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=250&q=75&auto=format&fit=crop"
+                          : "/favicon.png"
                       }
                     />
                   </motion.div>
@@ -388,7 +388,7 @@ export const Library: React.FC = () => {
                       subtitle={`${playlist.videoCount}`}
                       onClick={() => navigate(`/playlist/${playlist.id}`)}
                       imageUrl={
-                        playlist.thumbnail || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=250&q=75&auto=format&fit=crop"
+                        playlist.thumbnail || "/favicon.png"
                       }
                     />
                   </motion.div>
@@ -575,7 +575,7 @@ export const Library: React.FC = () => {
                       title={album.album_name}
                       subtitle={album.artist_name}
                       onClick={() => navigate(`/search?q=${encodeURIComponent(album.album_name)}`)}
-                      imageUrl={album.cover_image || album.image_url || album.thumbnail || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?q=80&w=300&auto=format&fit=crop"}
+                      imageUrl={album.cover_image || album.image_url || album.thumbnail || "/favicon.png"}
                     />
                   </motion.div>
                 ))}

@@ -10,6 +10,7 @@ export interface LocalUser {
     full_name: string;
     first_name: string;
     last_name: string;
+    avatar_id?: string;
     avatar_url?: string;
   };
 }
@@ -24,6 +25,8 @@ export function toLocalUser(profile: LocalProfile | null): LocalUser | null {
       full_name: profile.fullName,
       first_name: profile.firstName,
       last_name: profile.lastName,
+      avatar_id: profile.avatarId,
+      avatar_url: profile.customAvatarUrl,
     },
   };
 }

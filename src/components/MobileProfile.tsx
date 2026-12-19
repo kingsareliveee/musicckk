@@ -1,10 +1,11 @@
 import React, { useState, useRef, useEffect } from "react";
-import { User as UserIcon, Settings as SettingsIcon, SlidersHorizontal } from "lucide-react";
+import { Settings as SettingsIcon, SlidersHorizontal, Sparkles } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 import { useTheme, THEMES, type ThemeKey } from "../contexts/ThemeContext";
 import { InstallAppButton } from "./InstallAppButton";
+import { UserAvatar } from "./UserAvatar";
 
 export const MobileProfile: React.FC = () => {
   const { user } = useAuth();
@@ -24,6 +25,8 @@ export const MobileProfile: React.FC = () => {
   }, []);
 
   const fullName = user?.user_metadata?.full_name || "Listener";
+  const avatarId = user?.user_metadata?.avatar_id;
+  const avatarUrl = user?.user_metadata?.avatar_url;
 
   return (
     <div className="relative" ref={dropdownRef}>
@@ -32,26 +35,25 @@ export const MobileProfile: React.FC = () => {
         whileTap={{ scale: 0.95 }}
         onClick={() => setIsOpen(!isOpen)}
         aria-label="Open profile menu"
-        className="w-8 h-8 rounded-full overflow-hidden flex items-center justify-center focus:outline-none"
-        style={{ border: "2px solid var(--accent)" }}
+        className="rounded-full flex items-center justify-center focus:outline-none cursor-pointer"
       >
-        <div
-          className="w-full h-full flex items-center justify-center text-black text-xs font-bold"
-          style={{ background: "var(--accent)" }}
-        >
-          {fullName[0]?.toUpperCase() || <UserIcon className="w-4 h-4" />}
-        </div>
+        <UserAvatar
+          name={fullName}
+          avatarId={avatarId}
+          customAvatarUrl={avatarUrl}
+          size={32}
+        />
       </motion.button>
 
       <AnimatePresence>
         {isOpen && (
           <motion.div
             key="dropdown"
-            className="absolute right-0 mt-2 w-56 rounded-xl py-2 z-50 flex flex-col gap-1"
+            className="absolute right-0 mt-2 w-60 rounded-2xl py-2 z-[120] flex flex-col gap-1"
             style={{
-              background: "rgba(18,18,18,0.97)",
+              background: "rgba(18,18,18,0.98)",
               border: "1px solid rgba(255,255,255,0.10)",
-              boxShadow: "0 16px 48px rgba(0,0,0,0.7)",
+              boxShadow: "0 16px 48px rgba(0,0,0,0.75)",
               backdropFilter: "blur(20px)",
             }}
             initial={{ opacity: 0, scale: 0.92, y: -8 }}
@@ -59,20 +61,42 @@ export const MobileProfile: React.FC = () => {
             exit={{ opacity: 0, scale: 0.92, y: -8 }}
             transition={{ type: "spring", stiffness: 400, damping: 30 }}
           >
-            <div className="px-4 py-3 border-b" style={{ borderColor: "rgba(255,255,255,0.06)" }}>
-              <p className="text-[10px] uppercase tracking-wider text-white/45 mb-0.5">
-                Profile
-              </p>
-              <p className="text-sm font-semibold text-white truncate">{fullName}</p>
-              <p className="text-[11px] text-white/50 truncate mt-0.5">Saved locally</p>
+            <div
+              className="px-4 py-3 border-b flex items-center gap-3"
+              style={{ borderColor: "rgba(255,255,255,0.06)" }}
+            >
+              <UserAvatar
+                name={fullName}
+                avatarId={avatarId}
+                customAvatarUrl={avatarUrl}
+                size={38}
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] uppercase tracking-wider text-white/45 mb-0.5">
+                  Profile
+                </p>
+                <p className="text-sm font-semibold text-white truncate">{fullName}</p>
+                <p className="text-[11px] text-white/50 truncate">Saved locally</p>
+              </div>
             </div>
+
+            <button
+              onClick={() => {
+                setIsOpen(false);
+                navigate("/settings?sheet=avatar");
+              }}
+              className="w-full text-left px-4 py-2.5 text-sm flex items-center gap-2.5 text-white/85 hover:bg-white/5 transition-colors cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4" style={{ color: "var(--accent)" }} />
+              Animated Avatar
+            </button>
 
             <button
               onClick={() => {
                 setIsOpen(false);
                 navigate("/onboarding");
               }}
-              className="w-full text-left px-4 py-2.5 text-sm flex items-center gap-2.5 text-white/80 hover:bg-white/5 transition-colors"
+              className="w-full text-left px-4 py-2.5 text-sm flex items-center gap-2.5 text-white/80 hover:bg-white/5 transition-colors cursor-pointer"
             >
               <SlidersHorizontal className="w-4 h-4" />
               Edit Name & Artists
@@ -83,7 +107,7 @@ export const MobileProfile: React.FC = () => {
                 setIsOpen(false);
                 navigate("/settings");
               }}
-              className="w-full text-left px-4 py-2.5 text-sm flex items-center gap-2.5 text-white/80 hover:bg-white/5 transition-colors"
+              className="w-full text-left px-4 py-2.5 text-sm flex items-center gap-2.5 text-white/80 hover:bg-white/5 transition-colors cursor-pointer"
             >
               <SettingsIcon className="w-4 h-4" />
               Settings
@@ -102,7 +126,7 @@ export const MobileProfile: React.FC = () => {
                     onClick={() => setTheme(t.key as ThemeKey)}
                     title={t.label}
                     aria-label={`Switch theme to ${t.label}`}
-                    className="relative w-5 h-5 rounded-full flex-shrink-0"
+                    className="relative w-5 h-5 rounded-full flex-shrink-0 cursor-pointer"
                     style={{ background: t.color }}
                   >
                     {theme.key === t.key && (

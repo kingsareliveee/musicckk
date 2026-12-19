@@ -1,9 +1,12 @@
 import React, { useEffect, useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Search, Check, Loader2, ArrowLeft, ArrowRight, Sparkles, User } from "lucide-react";
+import { Search, Check, Loader2, ArrowLeft, ArrowRight, Sparkles, Upload } from "lucide-react";
 import toast from "react-hot-toast";
 import { getLocalProfile, saveLocalProfile } from "../lib/localProfile";
+import { ANIMATED_AVATAR_PRESETS, DEFAULT_AVATAR_ID } from "../lib/animatedAvatars";
+import { BrandLogo } from "../components/BrandLogo";
+import { UserAvatar } from "../components/UserAvatar";
 import {
   fetchArtistsByGenre,
   fetchSimilarArtists,
@@ -40,6 +43,8 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
   );
   const [firstName, setFirstName] = useState<string>(existingProfile?.firstName || "");
   const [lastName, setLastName] = useState<string>(existingProfile?.lastName || "");
+  const [avatarId, setAvatarId] = useState<string>(existingProfile?.avatarId || DEFAULT_AVATAR_ID);
+  const [customAvatarUrl, setCustomAvatarUrl] = useState<string | undefined>(existingProfile?.customAvatarUrl);
 
   const [artists, setArtists] = useState<SeedArtist[]>([]);
   const [selected, setSelected] = useState<SeedArtist[]>(() => getLocalSeedArtists());
@@ -111,8 +116,25 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
       toast.error("Please enter your last name");
       return;
     }
-    saveLocalProfile(firstName, lastName);
+    saveLocalProfile(firstName, lastName, { avatarId, customAvatarUrl });
     setStep("artists");
+  };
+
+  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 1.5 * 1024 * 1024) {
+      toast.error("Please choose an image or GIF under 1.5 MB");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setCustomAvatarUrl(reader.result);
+        toast.success("Custom profile picture selected!");
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleToggleArtist = async (artist: SeedArtist) => {
@@ -165,7 +187,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
     }
     setSaving(true);
     try {
-      saveLocalProfile(firstName, lastName);
+      saveLocalProfile(firstName, lastName, { avatarId, customAvatarUrl });
       await saveUserSeedArtists(selected);
       toast.success(`Welcome, ${firstName.trim()}! Your mix is ready.`);
       onComplete?.();
@@ -194,56 +216,109 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
         <motion.div
           initial={{ opacity: 0, y: 18 }}
           animate={{ opacity: 1, y: 0 }}
-          className="relative z-10 w-full max-w-md rounded-3xl bg-[#181818] border border-white/10 p-8 shadow-2xl"
+          className="relative z-10 w-full max-w-md rounded-3xl bg-[#181818] border border-white/10 p-6 sm:p-8 shadow-2xl"
         >
-          <div className="flex items-center gap-3 mb-6">
-            <div className="w-11 h-11 rounded-2xl bg-[#1DB954]/15 border border-[#1DB954]/30 flex items-center justify-center text-[#1DB954]">
-              <User className="w-5 h-5" />
-            </div>
+          <div className="flex items-center gap-3.5 mb-5">
+            <BrandLogo size={46} spin />
             <div>
               <span className="text-[11px] font-bold uppercase tracking-widest text-[#1DB954]">
                 Welcome to Musick
               </span>
-              <h1 className="text-2xl font-extrabold tracking-tight font-display">
-                Tell us your name
+              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight font-display">
+                Tell us who you are
               </h1>
             </div>
           </div>
 
-          <p className="text-sm text-white/65 mb-6">
-            No account or password needed. Your name and music taste stay right on this device.
+          <p className="text-sm text-white/65 mb-5">
+            No account or password needed. Your name, animated avatar, and music taste stay right on this device.
           </p>
 
           <form onSubmit={handleNameContinue} className="space-y-4">
-            <div>
-              <label htmlFor="first-name" className="block text-xs font-semibold uppercase tracking-wider text-white/60 mb-1.5">
-                First Name
-              </label>
-              <input
-                id="first-name"
-                type="text"
-                autoFocus
-                required
-                placeholder="e.g. Anuj"
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                className="w-full px-4 py-3 rounded-xl bg-[#121212] border border-white/15 text-white placeholder:text-white/35 focus:outline-none focus:border-[#1DB954] transition-colors"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="first-name" className="block text-xs font-semibold uppercase tracking-wider text-white/60 mb-1.5">
+                  First Name
+                </label>
+                <input
+                  id="first-name"
+                  type="text"
+                  autoFocus
+                  required
+                  placeholder="e.g. Anuj"
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
+                  className="w-full px-4 py-3 rounded-xl bg-[#121212] border border-white/15 text-white placeholder:text-white/35 focus:outline-none focus:border-[#1DB954] transition-colors text-sm"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="last-name" className="block text-xs font-semibold uppercase tracking-wider text-white/60 mb-1.5">
+                  Last Name
+                </label>
+                <input
+                  id="last-name"
+                  type="text"
+                  required
+                  placeholder="e.g. Sharma"
+                  value={lastName}
+                  onChange={(e) => setLastName(e.target.value)}
+                  className="w-full px-4 py-3 rounded-xl bg-[#121212] border border-white/15 text-white placeholder:text-white/35 focus:outline-none focus:border-[#1DB954] transition-colors text-sm"
+                />
+              </div>
             </div>
 
-            <div>
-              <label htmlFor="last-name" className="block text-xs font-semibold uppercase tracking-wider text-white/60 mb-1.5">
-                Last Name
-              </label>
-              <input
-                id="last-name"
-                type="text"
-                required
-                placeholder="e.g. Sharma"
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-                className="w-full px-4 py-3 rounded-xl bg-[#121212] border border-white/15 text-white placeholder:text-white/35 focus:outline-none focus:border-[#1DB954] transition-colors"
-              />
+            {/* Animated Profile Picture Selector */}
+            <div className="pt-1">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-white/60">
+                  Animated Profile Picture
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1DB954] hover:underline cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  Upload GIF / Photo
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleAvatarUpload}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+              <div className="flex items-center gap-2.5 overflow-x-auto hide-scrollbar py-1.5 px-0.5">
+                {ANIMATED_AVATAR_PRESETS.map((preset) => {
+                  const isPicked = !customAvatarUrl && avatarId === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setCustomAvatarUrl(undefined);
+                        setAvatarId(preset.id);
+                      }}
+                      title={preset.label}
+                      className={`relative rounded-full p-0.5 transition-transform cursor-pointer shrink-0 ${
+                        isPicked ? "ring-2 ring-[#1DB954] scale-105" : "opacity-80 hover:opacity-100"
+                      }`}
+                    >
+                      <UserAvatar
+                        name={firstName || "M"}
+                        avatarId={preset.id}
+                        size={42}
+                      />
+                    </button>
+                  );
+                })}
+                {customAvatarUrl && (
+                  <div className="relative rounded-full p-0.5 ring-2 ring-[#1DB954] scale-105 shrink-0">
+                    <UserAvatar
+                      name={firstName || "M"}
+                      customAvatarUrl={customAvatarUrl}
+                      size={42}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
 
             <button
@@ -266,7 +341,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
         <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-4 flex flex-col gap-4">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2 mb-1.5">
+              <div className="flex items-center gap-2.5 mb-1.5 flex-wrap">
                 {existingProfile?.firstName && selected.length >= 3 && (
                   <button
                     type="button"
@@ -277,6 +352,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
                     <ArrowLeft className="w-4 h-4" />
                   </button>
                 )}
+                <BrandLogo size={24} />
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-[#1DB954]">
                   <Sparkles className="w-3.5 h-3.5" />
                   Hi {firstName.trim()} • Personalize Musick

@@ -400,3 +400,22 @@ input[type="range"]::-moz-range-thumb {
   border-radius: 50%;
   background: var(--accent);
 }
+
+/* ─── Animated Avatar & Reduced Motion Support ─────────────── */
+@keyframes avatar-gradient-shift {
+  0%   { background-position: 0% 50%; }
+  50%  { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+.avatar-spin {
+  animation: vinyl-rotate 7s linear infinite;
+}
+
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}

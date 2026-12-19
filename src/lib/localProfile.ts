@@ -2,14 +2,18 @@
  * localProfile.ts
  * ---------------
  * 100% client-side user profile stored in localStorage.
- * Stores First Name, Last Name, and timestamps without any backend account.
+ * Stores First Name, Last Name, animated avatar selection, and timestamps.
  */
+
+import { DEFAULT_AVATAR_ID } from "./animatedAvatars";
 
 export interface LocalProfile {
   id: string;
   firstName: string;
   lastName: string;
   fullName: string;
+  avatarId: string;
+  customAvatarUrl?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -33,6 +37,8 @@ export function getLocalProfile(): LocalProfile | null {
       firstName,
       lastName,
       fullName: [firstName, lastName].filter(Boolean).join(" "),
+      avatarId: parsed.avatarId || DEFAULT_AVATAR_ID,
+      customAvatarUrl: typeof parsed.customAvatarUrl === "string" ? parsed.customAvatarUrl : undefined,
       createdAt: parsed.createdAt || new Date().toISOString(),
       updatedAt: parsed.updatedAt || new Date().toISOString(),
     };
@@ -41,7 +47,11 @@ export function getLocalProfile(): LocalProfile | null {
   }
 }
 
-export function saveLocalProfile(firstName: string, lastName: string): LocalProfile {
+export function saveLocalProfile(
+  firstName: string,
+  lastName: string,
+  avatar?: { avatarId?: string; customAvatarUrl?: string }
+): LocalProfile {
   const cleanFirst = firstName.trim();
   const cleanLast = lastName.trim();
   const existing = getLocalProfile();
@@ -50,6 +60,11 @@ export function saveLocalProfile(firstName: string, lastName: string): LocalProf
     firstName: cleanFirst,
     lastName: cleanLast,
     fullName: [cleanFirst, cleanLast].filter(Boolean).join(" "),
+    avatarId: avatar?.avatarId ?? existing?.avatarId ?? DEFAULT_AVATAR_ID,
+    customAvatarUrl:
+      avatar && "customAvatarUrl" in avatar
+        ? avatar.customAvatarUrl
+        : existing?.customAvatarUrl,
     createdAt: existing?.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
@@ -60,6 +75,18 @@ export function saveLocalProfile(firstName: string, lastName: string): LocalProf
   } catch {}
 
   return profile;
+}
+
+export function updateProfileAvatar(
+  avatarId: string,
+  customAvatarUrl?: string
+): LocalProfile | null {
+  const existing = getLocalProfile();
+  if (!existing) return null;
+  return saveLocalProfile(existing.firstName, existing.lastName, {
+    avatarId,
+    customAvatarUrl,
+  });
 }
 
 export function clearLocalProfile(): void {

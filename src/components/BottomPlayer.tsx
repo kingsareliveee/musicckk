@@ -12,6 +12,7 @@ import { extractDominantColor, applyAmbientColor } from "../utils/colorExtractor
 import { InteractiveSeekBar } from "./InteractiveSeekBar";
 import { SongContextMenu } from "./SongContextMenu";
 import { getOptimizedImageUrl } from "../utils/imageOptimizer";
+import { useSettingsStore } from "../store/useSettingsStore";
 import toast from "react-hot-toast";
 
 const NowPlayingPanel = lazy(() =>
@@ -28,6 +29,8 @@ export const BottomPlayer: React.FC = () => {
   const [showNowPlaying, setShowNowPlaying] = useState(false);
 
   const { isLiked, toggleLike } = useLikedSongs();
+  const compactPlayer = useSettingsStore((s) => s.compactPlayer);
+  const sleepTimer = useSettingsStore((s) => s.sleepTimer);
 
   const {
     currentSong,
@@ -108,15 +111,25 @@ export const BottomPlayer: React.FC = () => {
         </div>
 
         {/* ── Player body ── */}
-        <div className="relative z-[1] px-4 py-3 md:px-5 md:py-3.5">
+        <div
+          className={
+            compactPlayer
+              ? "relative z-[1] px-3 py-2 md:px-4 md:py-2.5"
+              : "relative z-[1] px-3.5 py-2.5 sm:px-4 sm:py-3 md:px-5 md:py-3.5"
+          }
+        >
           {/* Three-column layout */}
-          <div className="flex items-center gap-3 md:gap-4">
+          <div className="flex items-center gap-2.5 sm:gap-3 md:gap-4">
 
             {/* ── LEFT: Song info ── */}
-            <div className="flex items-center gap-3 flex-1 min-w-0">
+            <div className="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
               {/* Thumbnail (click to open Now Playing) */}
               <motion.div
-                className="relative w-11 h-11 md:w-13 md:h-13 rounded-xl overflow-hidden flex-shrink-0 cursor-pointer"
+                className={`relative rounded-xl overflow-hidden flex-shrink-0 cursor-pointer ${
+                  compactPlayer
+                    ? "w-9 h-9 md:w-10 md:h-10"
+                    : "w-11 h-11 md:w-13 md:h-13"
+                }`}
                 whileHover={{ scale: 1.05 }}
                 onClick={() => setShowNowPlaying(true)}
                 style={{
@@ -157,13 +170,26 @@ export const BottomPlayer: React.FC = () => {
                     {currentSong.title}
                   </motion.span>
                 </AnimatePresence>
-                <span
-                  className="text-xs truncate cursor-pointer hover:text-white transition-colors"
-                  style={{ color: "rgba(255,255,255,0.45)" }}
-                  onClick={() => navigate(`/song/${currentSong.videoId}`)}
-                >
-                  {currentSong.artist}
-                </span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className="text-xs truncate cursor-pointer hover:text-white transition-colors"
+                    style={{ color: "rgba(255,255,255,0.45)" }}
+                    onClick={() => navigate(`/song/${currentSong.videoId}`)}
+                  >
+                    {currentSong.artist}
+                  </span>
+                  {sleepTimer !== "Off" && (
+                    <span
+                      className="hidden sm:inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded-full shrink-0"
+                      style={{
+                        background: "rgba(var(--accent-rgb), 0.16)",
+                        color: "var(--accent)",
+                      }}
+                    >
+                      ⏱ {sleepTimer}
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* Like — mobile visible */}
@@ -173,7 +199,7 @@ export const BottomPlayer: React.FC = () => {
                 whileHover={{ scale: 1.15 }}
                 whileTap={{ scale: 0.9 }}
                 onClick={() => toggleLike(currentSong)}
-                className="flex-shrink-0 p-1.5 ml-1"
+                className="flex-shrink-0 p-1.5"
                 style={{ color: isLiked(currentSong.videoId) ? "var(--accent)" : "rgba(255,255,255,0.45)" }}
               >
                 <Heart
@@ -182,7 +208,7 @@ export const BottomPlayer: React.FC = () => {
                 />
               </motion.button>
 
-              {/* Not Interested / Hide — skips immediately */}
+              {/* Not Interested / Hide — hidden on tiny <380px screens (still in SongContextMenu) */}
               <motion.button
                 type="button"
                 aria-label="Not interested — hide and skip track"
@@ -194,7 +220,7 @@ export const BottomPlayer: React.FC = () => {
                   hideAndSkipCurrent();
                   toast.success(`Hidden "${title}" from recommendations`);
                 }}
-                className="flex-shrink-0 p-1.5 text-white/45 hover:text-red-400 transition-colors"
+                className="hidden min-[380px]:flex flex-shrink-0 p-1.5 text-white/45 hover:text-red-400 transition-colors"
               >
                 <Ban className="w-4 h-4" />
               </motion.button>

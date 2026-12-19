@@ -8,11 +8,18 @@ import {
   ThumbsDown,
   ChevronRight,
   Check,
+  Download,
 } from "lucide-react";
 import { usePlaylists } from "../hooks/usePlaylists";
 import { useLikedSongs } from "../hooks/useLikedSongs";
 import { markSongNotInterested } from "../lib/dislikedSongs";
 import type { Song } from "../store/usePlayerStore";
+import {
+  cacheTrackOffline,
+  isTrackCachedOffline,
+  useSettingsStore,
+} from "../store/useSettingsStore";
+import { getSongById } from "../lib/jiosaavn";
 import { cn } from "../utils/cn";
 import toast from "react-hot-toast";
 
@@ -30,6 +37,8 @@ export const SongContextMenu: React.FC<SongContextMenuProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const [showPlaylists, setShowPlaylists] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState("");
+  const [isSavedOffline, setIsSavedOffline] = useState(false);
+  const [savingOffline, setSavingOffline] = useState(false);
   const [coords, setCoords] = useState<{ top: number; left: number }>({
     top: 0,
     left: 0,
@@ -46,7 +55,7 @@ export const SongContextMenu: React.FC<SongContextMenuProps> = ({
     if (!btn) return;
     const rect = btn.getBoundingClientRect();
     const menuWidth = 236;
-    const estimatedHeight = showPlaylists ? 320 : 180;
+    const estimatedHeight = showPlaylists ? 360 : 225;
 
     let left = rect.right - menuWidth;
     if (left < 12) left = 12;
@@ -65,6 +74,7 @@ export const SongContextMenu: React.FC<SongContextMenuProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     updatePosition();
+    isTrackCachedOffline(song.videoId).then(setIsSavedOffline).catch(() => {});
 
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Node;
@@ -110,6 +120,30 @@ export const SongContextMenu: React.FC<SongContextMenuProps> = ({
     setNewPlaylistName("");
     setIsOpen(false);
     setShowPlaylists(false);
+  };
+
+  const handleSaveOffline = async () => {
+    if (savingOffline) return;
+    setSavingOffline(true);
+    try {
+      const { downloadQuality } = useSettingsStore.getState();
+      const fresh = await getSongById(song.videoId, downloadQuality);
+      const url = fresh?.streamUrl || song.streamUrl || song.previewUrl;
+      if (!url) {
+        toast.error("No audio stream available for offline save");
+        return;
+      }
+      const res = await cacheTrackOffline(song.videoId, url, true);
+      if (res.saved) {
+        setIsSavedOffline(true);
+        toast.success(`Saved "${song.title}" (${downloadQuality}) for offline`);
+        setIsOpen(false);
+      } else {
+        toast.error(res.reason || "Could not save offline");
+      }
+    } finally {
+      setSavingOffline(false);
+    }
   };
 
   const handleNotInterested = async () => {
@@ -245,6 +279,25 @@ export const SongContextMenu: React.FC<SongContextMenuProps> = ({
                 </form>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={handleSaveOffline}
+              disabled={savingOffline}
+              className="w-full text-left px-4 py-2.5 flex items-center justify-between text-sm font-medium text-white hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <Download className="w-4 h-4 shrink-0 text-[var(--accent)]" />
+                <span className="truncate">
+                  {savingOffline
+                    ? "Saving offline..."
+                    : isSavedOffline
+                      ? "Saved offline"
+                      : "Save for offline"}
+                </span>
+              </div>
+              {isSavedOffline && <Check className="w-3.5 h-3.5 shrink-0 text-[#1DB954]" />}
+            </button>
 
             <button
               type="button"

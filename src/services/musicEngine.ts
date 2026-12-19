@@ -12,6 +12,7 @@ import {
   makeTrackKey,
 } from "../utils/trackNormalization";
 import { ARTIST_PROFILES, getProfileForArtist } from "../utils/smartRecommendations";
+import { useSettingsStore } from "../store/useSettingsStore";
 
 export type UserEventType =
   | "seed_selected"
@@ -298,20 +299,49 @@ export async function fetchHomeMusicEngine(params: {
   hiddenTrackKeys: string[];
   recentTrackTitles: string[];
 }): Promise<HomeRecommendationsResponse> {
-  const seeds =
-    params.seedArtists.length > 0
-      ? params.seedArtists
-      : ["Arijit Singh", "The Weeknd", "Karan Aujla"];
+  const {
+    personalised,
+    discoverMode,
+    useHistory,
+    preferSimilar,
+    avoidRecent,
+  } = useSettingsStore.getState();
 
-  const blocked = buildBlockedTitleSet(params.recentTrackTitles);
+  const defaultSeeds = ["Arijit Singh", "The Weeknd", "Karan Aujla"];
+  const seeds =
+    personalised && params.seedArtists.length > 0
+      ? params.seedArtists
+      : defaultSeeds;
+
+  const blocked = buildBlockedTitleSet(
+    avoidRecent || useHistory ? params.recentTrackTitles : []
+  );
   const hiddenSet = new Set(params.hiddenTrackKeys.map((k) => k.toLowerCase()));
 
   // Expand to similar artists for discovery
   const similarArtistNames = new Set<string>();
-  seeds.slice(0, 4).forEach((s) => {
-    const prof = getProfileForArtist(s);
-    prof?.similarArtists?.slice(0, 2).forEach((rel) => similarArtistNames.add(rel));
-  });
+  if (preferSimilar) {
+    seeds.slice(0, 4).forEach((s) => {
+      const prof = getProfileForArtist(s);
+      prof?.similarArtists
+        ?.slice(0, discoverMode ? 4 : 2)
+        .forEach((rel) => similarArtistNames.add(rel));
+    });
+  } else {
+    // Broaden outside primary artist profiles when preferSimilar is off
+    Object.keys(ARTIST_PROFILES)
+      .filter((name) => !seeds.some((s) => s.toLowerCase() === name.toLowerCase()))
+      .slice(0, 4)
+      .forEach((name) => similarArtistNames.add(name));
+  }
+
+  // Incorporate liked track artists into discovery when personalised + useHistory are enabled
+  if (personalised && useHistory) {
+    params.likedTracks.slice(0, 3).forEach((lt) => {
+      const prof = getProfileForArtist(lt.artist);
+      prof?.similarArtists?.slice(0, 1).forEach((rel) => similarArtistNames.add(rel));
+    });
+  }
 
   const [seedSongBatches, similarSongBatches, albumBatches] = await Promise.all([
     Promise.all(
@@ -321,7 +351,7 @@ export async function fetchHomeMusicEngine(params: {
     ),
     Promise.all(
       Array.from(similarArtistNames)
-        .slice(0, 4)
+        .slice(0, discoverMode ? 6 : 4)
         .map((artist) => jioSearchSongs(`${artist} songs`, 6).catch(() => []))
     ),
     Promise.all(
@@ -344,29 +374,46 @@ export async function fetchHomeMusicEngine(params: {
   const allSimSongs = similarSongBatches.flat();
   const maxLen = Math.max(allSeedSongs.length, allSimSongs.length);
   for (let i = 0; i < maxLen; i++) {
-    if (allSeedSongs[i]) {
-      interleavedPool.push({
-        ...allSeedSongs[i],
-        reason: `Based on your pick: ${allSeedSongs[i].artist}`,
-      });
-    }
-    if (allSimSongs[i]) {
-      interleavedPool.push({
-        ...allSimSongs[i],
-        reason: "Discovery pick from similar artists",
-      });
+    if (discoverMode) {
+      if (allSimSongs[i]) {
+        interleavedPool.push({
+          ...allSimSongs[i],
+          reason: "Discover Mode pick from adjacent artists",
+        });
+      }
+      if (allSeedSongs[i] && i % 2 === 0) {
+        interleavedPool.push({
+          ...allSeedSongs[i],
+          reason: `Based on your pick: ${allSeedSongs[i].artist}`,
+        });
+      }
+    } else {
+      if (allSeedSongs[i]) {
+        interleavedPool.push({
+          ...allSeedSongs[i],
+          reason: personalised
+            ? `Based on your pick: ${allSeedSongs[i].artist}`
+            : `Curated track by ${allSeedSongs[i].artist}`,
+        });
+      }
+      if (allSimSongs[i]) {
+        interleavedPool.push({
+          ...allSimSongs[i],
+          reason: "Discovery pick from similar artists",
+        });
+      }
     }
   }
 
   const madeForYou = cleanAndDedup(interleavedPool).slice(0, 10);
 
-  const becauseYouLiked = seeds
+  const becauseYouLiked = (personalised ? seeds : defaultSeeds)
     .slice(0, 3)
     .map((artist, idx) => ({
       artist,
       tracks: cleanAndDedup(
         seedSongBatches[idx] || [],
-        `Because you selected ${artist}`
+        personalised ? `Because you selected ${artist}` : `${artist} Essentials`
       ).slice(0, 8),
     }))
     .filter((g) => g.tracks.length > 0);
@@ -393,6 +440,7 @@ export async function fetchAutoplayNextTracks(params: {
   excludeNormalizedTitles: string[];
   hiddenTrackKeys: string[];
 }): Promise<Song[]> {
+  const { discoverMode, preferSimilar } = useSettingsStore.getState();
   const blocked = buildBlockedTitleSet([
     params.currentTrack.track,
     ...params.excludeNormalizedTitles,
@@ -400,14 +448,18 @@ export async function fetchAutoplayNextTracks(params: {
   const hiddenSet = new Set(params.hiddenTrackKeys.map((k) => k.toLowerCase()));
 
   const profile = getProfileForArtist(params.currentTrack.artist);
-  const simArtist = profile?.similarArtists?.[0] || params.currentTrack.artist;
+  const simArtist = preferSimilar
+    ? profile?.similarArtists?.[discoverMode ? 1 : 0] || params.currentTrack.artist
+    : Object.keys(ARTIST_PROFILES).find(
+        (k) => k.toLowerCase() !== params.currentTrack.artist.toLowerCase()
+      ) || params.currentTrack.artist;
 
   const [sameArtist, similarArtist] = await Promise.all([
     jioSearchSongs(`${params.currentTrack.artist} songs`, 8).catch(() => []),
     jioSearchSongs(`${simArtist} songs`, 8).catch(() => []),
   ]);
 
-  const candidates = [...similarArtist, ...sameArtist].filter(
+  const candidates = (discoverMode ? [...similarArtist, ...sameArtist] : [...sameArtist, ...similarArtist]).filter(
     (s) => !hiddenSet.has(makeTrackKey(s.artist, s.title))
   );
   return filterUniqueTitleTracks(candidates, blocked).slice(0, 6);

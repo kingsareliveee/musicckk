@@ -7,7 +7,11 @@ import { Sidebar } from "../components/Sidebar";
 import { BottomPlayer } from "../components/BottomPlayer";
 import { BottomNavBar } from "../components/BottomNavBar";
 import { MobileProfile } from "../components/MobileProfile";
+import { BrandLogo } from "../components/BrandLogo";
+import { UserAvatar } from "../components/UserAvatar";
 import { useAuth } from "../hooks/useAuth";
+import { useSettingsStore } from "../store/useSettingsStore";
+import { usePlayerStore } from "../store/usePlayerStore";
 
 const ImportPlaylistModal = lazy(() =>
   import("../components/ImportPlaylistModal").then((m) => ({
@@ -26,6 +30,10 @@ export const MainLayout: React.FC = () => {
   const [showImportModal, setShowImportModal] = useState(false);
 
   const displayName = user?.user_metadata?.full_name || "Listener";
+  const avatarId = user?.user_metadata?.avatar_id;
+  const avatarUrl = user?.user_metadata?.avatar_url;
+  const compactPlayer = useSettingsStore((s) => s.compactPlayer);
+  const currentSong = usePlayerStore((s) => s.currentSong);
 
   const handleRefreshRecommendations = async () => {
     setRefreshing(true);
@@ -75,38 +83,26 @@ export const MainLayout: React.FC = () => {
 
         {/* Mobile sticky header */}
         <div
-          className="md:hidden sticky top-0 left-0 right-0 z-50 flex items-center justify-between px-5 py-4"
+          className="md:hidden sticky top-0 left-0 right-0 z-50 flex items-center justify-between px-4 py-3.5"
           style={{
             background: "rgba(18,18,18,0.92)",
             backdropFilter: "blur(24px)",
             borderBottom: "1px solid rgba(255,255,255,0.06)",
           }}
         >
-          <div className="flex items-center gap-2.5">
-            <svg width="24" height="24" viewBox="0 0 48 48" fill="none">
-              <circle
-                cx="24"
-                cy="24"
-                r="22"
-                stroke="rgba(255,255,255,0.20)"
-                strokeWidth="1.5"
-              />
-              <circle
-                cx="24"
-                cy="24"
-                r="14"
-                stroke="rgba(255,255,255,0.25)"
-                strokeWidth="1"
-              />
-              <circle cx="24" cy="24" r="4" fill="var(--accent)" />
-            </svg>
+          <button
+            type="button"
+            onClick={() => navigate("/")}
+            className="flex items-center gap-2.5 min-w-0 cursor-pointer"
+          >
+            <BrandLogo size={26} spin={false} />
             <span
-              className="font-bold tracking-[0.15em] text-white uppercase"
+              className="font-bold tracking-[0.15em] text-white uppercase truncate"
               style={{ fontSize: 15, fontFamily: "'Outfit', sans-serif" }}
             >
               MUSICK
             </span>
-          </div>
+          </button>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -164,12 +160,16 @@ export const MainLayout: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => navigate("/onboarding")}
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#181818] hover:bg-white/10 border border-white/10 transition-colors cursor-pointer"
+            onClick={() => navigate("/settings?sheet=avatar")}
+            title="Edit animated avatar & settings"
+            className="inline-flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full bg-[#181818] hover:bg-white/10 border border-white/10 transition-colors cursor-pointer"
           >
-            <span className="w-6 h-6 rounded-full bg-[#1DB954] text-black text-xs font-bold flex items-center justify-center">
-              {displayName[0].toUpperCase()}
-            </span>
+            <UserAvatar
+              name={displayName}
+              avatarId={avatarId}
+              customAvatarUrl={avatarUrl}
+              size={26}
+            />
             <span className="text-xs font-semibold text-white">
               {displayName}
             </span>
@@ -177,8 +177,16 @@ export const MainLayout: React.FC = () => {
         </header>
 
         {/* Scrollable content */}
-        <div className="relative z-10 flex-1 overflow-y-auto hide-scrollbar pb-40 md:pb-32">
-          <div className="px-5 md:px-8 py-6 md:py-8 max-w-7xl mx-auto min-h-full">
+        <div
+          className={`relative z-10 flex-1 overflow-y-auto overflow-x-hidden hide-scrollbar ${
+            currentSong
+              ? compactPlayer
+                ? "pb-36 md:pb-28"
+                : "pb-44 md:pb-32"
+              : "pb-24 md:pb-12"
+          }`}
+        >
+          <div className="px-4 sm:px-5 md:px-8 py-5 md:py-8 max-w-7xl mx-auto min-h-full">
             <Outlet />
           </div>
         </div>

@@ -1,6 +1,7 @@
 import { useEffect, useState, lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MotionConfig } from "framer-motion";
 import { Toaster } from "react-hot-toast";
 import { MainLayout } from "./layouts/MainLayout";
 import { AudioProvider } from "./components/AudioProvider";
@@ -10,6 +11,7 @@ import { SkeletonLoader } from "./components/SkeletonLoader";
 import { getLocalProfile, PROFILE_CHANGED_EVENT } from "./lib/localProfile";
 import { getLocalSeedArtists } from "./services/musicEngine";
 import { useAuth } from "./hooks/useAuth";
+import { useSettingsStore } from "./store/useSettingsStore";
 
 // Route-level code splitting
 const Home = lazy(() => import("./pages/Home").then((m) => ({ default: m.Home })));
@@ -175,15 +177,23 @@ function AppInner() {
 }
 
 function App() {
+  const animations = useSettingsStore((s) => s.animations);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("reduce-motion", !animations);
+  }, [animations]);
+
   return (
     <ErrorBoundary>
-      <QueryClientProvider client={queryClient}>
-        <ThemeProvider>
-          <BrowserRouter>
-            <AppInner />
-          </BrowserRouter>
-        </ThemeProvider>
-      </QueryClientProvider>
+      <MotionConfig reducedMotion={animations ? "user" : "always"}>
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <BrowserRouter>
+              <AppInner />
+            </BrowserRouter>
+          </ThemeProvider>
+        </QueryClientProvider>
+      </MotionConfig>
     </ErrorBoundary>
   );
 }

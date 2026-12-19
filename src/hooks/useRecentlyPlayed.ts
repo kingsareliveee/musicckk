@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useLibraryStore } from "../store/useLibraryStore";
+import { useSettingsStore } from "../store/useSettingsStore";
 import type { Song } from "../store/usePlayerStore";
 
 const RECENTLY_PLAYED_KEY = "musick-recently-played-v1";
@@ -43,6 +44,7 @@ export const useRecentlyPlayed = () => {
 
   const logPlay = async (song: Song) => {
     if (!song) return;
+    if (!useSettingsStore.getState().recentlyPlayed) return;
     const vid = song.videoId || (song as any).id;
     if (!vid) return;
     if (lastLoggedRef.current === vid) return;

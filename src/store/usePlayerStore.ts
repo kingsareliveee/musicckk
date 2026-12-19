@@ -8,6 +8,7 @@ import {
 import { getDislikedSongs, markSongNotInterested } from "../lib/dislikedSongs";
 import { fetchAutoplayNextTracks, logUserEvent } from "../services/musicEngine";
 import { useLibraryStore } from "./useLibraryStore";
+import { useSettingsStore } from "./useSettingsStore";
 
 export interface Song {
   title: string;
@@ -175,7 +176,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   replenishQueueIfNeeded: async () => {
     const { queue, currentSong, history } = get();
-    if (!currentSong || isGeneratingQueueLock) return;
+    const { autoplay, useHistory, avoidRecent } = useSettingsStore.getState();
+    if (!currentSong || !autoplay || isGeneratingQueueLock) return;
 
     // Trigger proactive recommendation generation when queue drops <= 3
     if (queue.length <= 3) {
@@ -183,9 +185,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       try {
         const userId = useLibraryStore.getState().user?.id;
         const disliked = getDislikedSongs(userId);
+        const recentTitles = avoidRecent || useHistory ? history.map((h) => h.title) : [];
         const blockedTitles = buildBlockedTitleSet([
           currentSong.title,
-          ...history.map((h) => h.title),
+          ...recentTitles,
           ...queue.map((q) => q.title),
           ...disliked.map((d) => d.title),
         ]);
@@ -279,13 +282,18 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           isBuffering: true,
         });
       } else {
+        const { autoplay, useHistory, avoidRecent } = useSettingsStore.getState();
+        if (!autoplay) {
+          set({ isPlaying: false, isBuffering: false });
+          return;
+        }
         // Queue is completely empty: fetch autoplay tracks with strict anti-same-title blocking
         try {
           const userId = useLibraryStore.getState().user?.id;
           const disliked = getDislikedSongs(userId);
           const blockedTitles = buildBlockedTitleSet([
             currentSong?.title,
-            ...history.map((h) => h.title),
+            ...(avoidRecent || useHistory ? history.map((h) => h.title) : []),
             ...disliked.map((d) => d.title),
           ]);
           const avoidIds = new Set<string>(disliked.map((d) => d.videoId));

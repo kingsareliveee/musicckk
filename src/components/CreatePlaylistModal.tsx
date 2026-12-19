@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { usePlaylists } from '../hooks/usePlaylists';
@@ -23,13 +24,15 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({ isOpen
     onClose();
   };
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <AnimatePresence>
       {isOpen && (
         <motion.div
           key="modal-backdrop"
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4"
-          style={{ background: "rgba(0,0,0,0.70)", backdropFilter: "blur(12px)" }}
+          className="fixed inset-0 z-[250] flex items-center justify-center p-4"
+          style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(12px)" }}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -37,7 +40,7 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({ isOpen
         >
           <motion.div
             key="modal-content"
-            className="w-full max-w-md rounded-2xl p-6 relative"
+            className="w-full max-w-md max-h-[88dvh] overflow-y-auto rounded-2xl p-6 relative"
             style={{
               background: "rgba(14,14,14,0.98)",
               border: "1px solid rgba(255,255,255,0.09)",
@@ -122,6 +125,7 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({ isOpen
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 };

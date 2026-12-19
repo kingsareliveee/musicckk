@@ -13,12 +13,12 @@ import {
 } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import Fuse from "fuse.js";
 import { GlassCard } from "../components/GlassCard";
 import { SongContextMenu } from "../components/SongContextMenu";
 import { usePlayerStore, type Song } from "../store/usePlayerStore";
 import { searchAll } from "../lib/jiosaavn";
 import { buildBlockedTitleSet, filterUniqueTitleTracks } from "../utils/trackNormalization";
+import { useSettingsStore } from "../store/useSettingsStore";
 
 interface RecentSearchItem {
   id: string;
@@ -98,6 +98,9 @@ function loadRecentItems(): RecentSearchItem[] {
 }
 
 function saveRecentItem(item: RecentSearchItem): RecentSearchItem[] {
+  if (!useSettingsStore.getState().searchHistory) {
+    return loadRecentItems();
+  }
   try {
     const prev = loadRecentItems();
     const next = [item, ...prev.filter((i) => i.id !== item.id)].slice(
@@ -288,6 +291,7 @@ export const Search: React.FC = () => {
       const lowScored = scored.filter((x) => x.score === 0).map((x) => x.song);
 
       if (lowScored.length > 0 && searchTerm.trim().length > 1) {
+        const { default: Fuse } = await import("fuse.js");
         const fuse = new Fuse(lowScored, {
           keys: [
             { name: "title", weight: 0.6 },

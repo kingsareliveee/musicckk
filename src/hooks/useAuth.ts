@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import {
   getLocalProfile,
   saveLocalProfile,
+  updateProfileAvatar,
   clearLocalProfile,
   PROFILE_CHANGED_EVENT,
 } from "../lib/localProfile";
@@ -39,6 +40,12 @@ export const useAuth = () => {
     return saved;
   };
 
+  const updateAvatar = (avatarId: string, customAvatarUrl?: string) => {
+    const saved = updateProfileAvatar(avatarId, customAvatarUrl);
+    if (saved) setUser(toLocalUser(saved));
+    return saved;
+  };
+
   const resetProfile = () => {
     clearLocalProfile();
     clearStore();
@@ -48,6 +55,7 @@ export const useAuth = () => {
     user,
     loading: false,
     updateName,
+    updateAvatar,
     resetProfile,
   };
 };

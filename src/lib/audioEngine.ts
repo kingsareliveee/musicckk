@@ -27,14 +27,24 @@ export interface AudioEngineCallbacks {
 
 class AudioEngineClass {
   private audio: HTMLAudioElement;
+  private preloadAudio: HTMLAudioElement;
   private callbacks: AudioEngineCallbacks = {};
   private currentVideoId: string | null = null;
+  private preloadedVideoId: string | null = null;
   private stallTimeoutId: number | null = null;
   private isBufferingState = false;
+  private userVolume = 0.8;
+  private normalizationEnabled = true;
+  private fadeMultiplier = 1;
+  private fadeFrameId: number | null = null;
+  private activeObjectUrl: string | null = null;
 
   constructor() {
     this.audio = new Audio();
     this.audio.preload = "auto";
+    this.preloadAudio = new Audio();
+    this.preloadAudio.preload = "auto";
+    this.preloadAudio.muted = true;
 
     // Wire up all native audio events → callbacks & resilience
     this.audio.addEventListener("timeupdate", () => {
@@ -167,10 +177,28 @@ class AudioEngineClass {
       return;
     }
 
+    if (this.activeObjectUrl && this.activeObjectUrl !== streamUrl) {
+      URL.revokeObjectURL(this.activeObjectUrl);
+      this.activeObjectUrl = null;
+    }
+    if (streamUrl.startsWith("blob:")) {
+      this.activeObjectUrl = streamUrl;
+    }
+
     this.clearStallWatchdog();
     this.currentVideoId = videoId;
     this.audio.src = streamUrl;
     this.audio.load();
+  }
+
+  /**
+   * Gapless pre-buffering of the upcoming track into browser cache.
+   */
+  preloadNext(videoId: string, streamUrl: string) {
+    if (!videoId || !streamUrl || this.preloadedVideoId === videoId) return;
+    this.preloadedVideoId = videoId;
+    this.preloadAudio.src = streamUrl;
+    this.preloadAudio.load();
   }
 
   /**
@@ -239,10 +267,52 @@ class AudioEngineClass {
   }
 
   /**
-   * Set volume (0 to 1).
+   * Set volume (0 to 1) with optional normalization curve and fade multiplier.
    */
   setVolume(volume: number) {
-    this.audio.volume = Math.max(0, Math.min(1, volume));
+    this.userVolume = Math.max(0, Math.min(1, volume));
+    this.applyEffectiveVolume();
+  }
+
+  setVolumeNormalization(enabled: boolean) {
+    this.normalizationEnabled = enabled;
+    this.applyEffectiveVolume();
+  }
+
+  setFadeMultiplier(mult: number) {
+    this.fadeMultiplier = Math.max(0, Math.min(1, mult));
+    this.applyEffectiveVolume();
+  }
+
+  fadeIn(durationMs: number) {
+    if (this.fadeFrameId !== null) {
+      cancelAnimationFrame(this.fadeFrameId);
+      this.fadeFrameId = null;
+    }
+    if (durationMs <= 0) {
+      this.setFadeMultiplier(1);
+      return;
+    }
+    const start = performance.now();
+    this.setFadeMultiplier(0.05);
+    const step = (now: number) => {
+      const progress = Math.min(1, (now - start) / durationMs);
+      this.setFadeMultiplier(0.05 + 0.95 * progress);
+      if (progress < 1) {
+        this.fadeFrameId = requestAnimationFrame(step);
+      } else {
+        this.fadeFrameId = null;
+      }
+    };
+    this.fadeFrameId = requestAnimationFrame(step);
+  }
+
+  private applyEffectiveVolume() {
+    // Gentle loudness ceiling normalization when enabled to keep hot masters balanced
+    const normFactor = this.normalizationEnabled
+      ? Math.min(1, Math.pow(this.userVolume, 0.9) * 0.92)
+      : this.userVolume;
+    this.audio.volume = Math.max(0, Math.min(1, normFactor * this.fadeMultiplier));
   }
 
   /**

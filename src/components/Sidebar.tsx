@@ -17,6 +17,8 @@ import { usePlaylists } from "../hooks/usePlaylists";
 import { useTheme, THEMES, type ThemeKey } from "../contexts/ThemeContext";
 import { InstallAppButton } from "./InstallAppButton";
 import { getOptimizedImageUrl } from "../utils/imageOptimizer";
+import { BrandLogo } from "./BrandLogo";
+import { UserAvatar } from "./UserAvatar";
 
 const CreatePlaylistModal = lazy(() =>
   import("./CreatePlaylistModal").then((m) => ({
@@ -39,34 +41,14 @@ export const Sidebar: React.FC = () => {
   const [isImportOpen, setIsImportOpen] = useState(false);
 
   const displayName = user?.user_metadata?.full_name || "Listener";
+  const avatarId = user?.user_metadata?.avatar_id;
+  const avatarUrl = user?.user_metadata?.avatar_url;
 
   return (
     <div className="h-full flex flex-col py-7 px-4 overflow-hidden">
       {/* Logo */}
       <div className="flex items-center gap-3 px-3 mb-10">
-        <svg
-          width="32"
-          height="32"
-          viewBox="0 0 48 48"
-          fill="none"
-          className="flex-shrink-0"
-        >
-          <circle
-            cx="24"
-            cy="24"
-            r="22"
-            stroke="rgba(255,255,255,0.15)"
-            strokeWidth="1.5"
-          />
-          <circle
-            cx="24"
-            cy="24"
-            r="14"
-            stroke="rgba(255,255,255,0.20)"
-            strokeWidth="1"
-          />
-          <circle cx="24" cy="24" r="4" fill="var(--accent)" />
-        </svg>
+        <BrandLogo size={32} />
         <span
           className="font-bold tracking-[0.18em] text-white uppercase"
           style={{ fontSize: 16, fontFamily: "'Outfit', sans-serif" }}
@@ -248,21 +230,22 @@ export const Sidebar: React.FC = () => {
         <div className="px-3">
           <button
             type="button"
-            onClick={() => navigate("/onboarding")}
+            onClick={() => navigate("/settings?sheet=avatar")}
+            title="Change animated profile picture & settings"
             className="w-full flex items-center gap-3 group text-left cursor-pointer hover:bg-white/[0.04] p-1.5 -m-1.5 rounded-xl transition-colors"
           >
-            <div
-              className="w-8 h-8 rounded-full flex items-center justify-center text-black text-sm font-bold flex-shrink-0"
-              style={{ background: "var(--accent)" }}
-            >
-              {displayName[0].toUpperCase()}
-            </div>
+            <UserAvatar
+              name={displayName}
+              avatarId={avatarId}
+              customAvatarUrl={avatarUrl}
+              size={34}
+            />
             <div className="flex-1 min-w-0">
               <p className="text-sm font-semibold text-white truncate">
                 {displayName}
               </p>
               <p className="text-[11px] text-white/55 truncate">
-                Saved on this device
+                Tap to edit avatar
               </p>
             </div>
           </button>

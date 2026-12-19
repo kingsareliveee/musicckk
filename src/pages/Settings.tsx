@@ -1,10 +1,10 @@
-import React, { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { motion, AnimatePresence } from "framer-motion";
+import React, { useState, useEffect, useCallback } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { motion } from "framer-motion";
 import {
   ArrowLeft,
   User,
-  Mail,
   Trash2,
   Play,
   Music,
@@ -30,7 +30,6 @@ import {
   Upload,
   Palette,
   MonitorSmartphone,
-  Info,
   Shield,
   BookOpen,
   Bug,
@@ -40,11 +39,26 @@ import {
   Gauge,
   AlertTriangle,
   Send,
+  Image as ImageIcon,
+  HardDriveDownload,
 } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
 import { useTheme, THEMES, type ThemeKey } from "../contexts/ThemeContext";
 import { clearAllHistory, fetchRecentHistory } from "../lib/listeningHistory";
+import { clearJioSaavnMemoryCache } from "../lib/jiosaavn";
 import { getLocalSeedArtists } from "../services/musicEngine";
+import { getDislikedSongs } from "../lib/dislikedSongs";
+import { ANIMATED_AVATAR_PRESETS, DEFAULT_AVATAR_ID } from "../lib/animatedAvatars";
+import { UserAvatar } from "../components/UserAvatar";
+import { BrandLogo } from "../components/BrandLogo";
+import {
+  useSettingsStore,
+  measureStorageUsage,
+  type SleepTimerOption,
+  type AudioQualityOption,
+  type LyricsModeOption,
+  type DownloadQualityOption,
+} from "../store/useSettingsStore";
 import { SettingsSection } from "../components/settings/SettingsSection";
 import { SettingsToggle } from "../components/settings/SettingsToggle";
 import { SettingsSelect } from "../components/settings/SettingsSelect";
@@ -55,8 +69,8 @@ import { SettingsBottomSheet } from "../components/settings/SettingsBottomSheet"
 import { SettingsRow } from "../components/settings/SettingsRow";
 import toast from "react-hot-toast";
 
-// ─── Types ───────────────────────────────────────────────────
 type SheetType =
+  | "avatar"
   | "sleepTimer"
   | "audioQuality"
   | "lyricsMode"
@@ -73,104 +87,139 @@ type SheetType =
   | "exportData"
   | null;
 
-type SleepTimerOption =
-  | "Off"
-  | "5 min"
-  | "10 min"
-  | "15 min"
-  | "30 min"
-  | "60 min"
-  | "End of current song";
-type AudioQualityOption = "Data Saver" | "Normal" | "High";
-type LyricsModeOption = "Original" | "English" | "Both";
-type DownloadQualityOption = "Normal" | "High" | "Very High";
-
-// ─── localStorage keys used by Musick ────────────────────────
-const MUSICK_LS_KEYS = [
-  "musick-theme",
-  "musick-search-history",
-  "jiosaavn-cache",
-];
-const MUSICK_ONBOARDING_PREFIX = "musick-onboarding";
-const MUSICK_TASTE_PREFIX = "musick-taste";
-
-// ─── Settings Page ───────────────────────────────────────────
 export const Settings: React.FC = () => {
   const navigate = useNavigate();
-  const { user, updateName, resetProfile } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const queryClient = useQueryClient();
+  const { user, updateName, updateAvatar, resetProfile } = useAuth();
   const { theme, setTheme } = useTheme();
 
-  // ── Active bottom sheet
-  const [activeSheet, setActiveSheet] = useState<SheetType>(null);
+  // Global persisted settings store
+  const settings = useSettingsStore();
+  const {
+    autoplay,
+    audioQuality,
+    crossfade,
+    volumeNorm,
+    gapless,
+    sleepTimer,
+    sleepTimerEndsAt,
+    personalised,
+    discoverMode,
+    useHistory,
+    preferSimilar,
+    avoidRecent,
+    autoLyrics,
+    engTranslation,
+    autoScroll,
+    lyricsMode,
+    offlineMusic,
+    downloadQuality,
+    wifiOnly,
+    wifiOnlyHighQuality,
+    listeningHistory,
+    recentlyPlayed,
+    searchHistory,
+    animations,
+    compactPlayer,
+    setSetting,
+    setSleepTimerOption,
+  } = settings;
 
-  // ── Loading states for async ops
+  const [activeSheet, setActiveSheet] = useState<SheetType>(() =>
+    searchParams.get("sheet") === "avatar" ? "avatar" : null
+  );
   const [savingName, setSavingName] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
   const [exportingData, setExportingData] = useState(false);
 
-  // ── Edit display name
-  const [newDisplayName, setNewDisplayName] = useState("");
+  const [editFirstName, setEditFirstName] = useState("");
+  const [editLastName, setEditLastName] = useState("");
+  const [customImageUrlInput, setCustomImageUrlInput] = useState("");
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [reportText, setReportText] = useState("");
 
-  // ── Section 2: Playback
-  const [autoplay, setAutoplay] = useState(true);
-  const [audioQuality, setAudioQuality] = useState<AudioQualityOption>("High");
-  const [crossfade, setCrossfade] = useState(3);
-  const [volumeNorm, setVolumeNorm] = useState(true);
-  const [gapless, setGapless] = useState(false);
-  const [sleepTimer, setSleepTimer] = useState<SleepTimerOption>("Off");
+  // Live storage usage measurement
+  const [storageInfo, setStorageInfo] = useState({
+    formattedTotal: "Measuring...",
+    cacheBytes: 0,
+    offlineCount: 0,
+  });
 
-  // ── Section 3: Recommendations
-  const [personalised, setPersonalised] = useState(true);
-  const [discoverMode, setDiscoverMode] = useState(false);
-  const [useHistory, setUseHistory] = useState(true);
-  const [preferSimilar, setPreferSimilar] = useState(true);
-  const [avoidRecent, setAvoidRecent] = useState(false);
+  // Live sleep timer tick
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  // ── Section 4: Lyrics
-  const [autoLyrics, setAutoLyrics] = useState(true);
-  const [engTranslation, setEngTranslation] = useState(false);
-  const [autoScroll, setAutoScroll] = useState(true);
-  const [lyricsMode, setLyricsMode] = useState<LyricsModeOption>("Original");
+  const refreshStorage = useCallback(async () => {
+    const res = await measureStorageUsage();
+    setStorageInfo({
+      formattedTotal: res.formattedTotal,
+      cacheBytes: res.cacheBytes,
+      offlineCount: res.offlineCount,
+    });
+  }, []);
 
-  // ── Section 5: Downloads & Storage
-  const [offlineMusic, setOfflineMusic] = useState(false);
-  const [downloadQuality, setDownloadQuality] = useState<DownloadQualityOption>("High");
-  const [wifiOnly, setWifiOnly] = useState(true);
-  const [wifiOnlyHighQuality, setWifiOnlyHighQuality] = useState(true);
+  useEffect(() => {
+    let active = true;
+    measureStorageUsage().then((res) => {
+      if (!active) return;
+      setStorageInfo({
+        formattedTotal: res.formattedTotal,
+        cacheBytes: res.cacheBytes,
+        offlineCount: res.offlineCount,
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  // ── Section 6: Privacy
-  const [listeningHistory, setListeningHistory] = useState(true);
-  const [recentlyPlayed, setRecentlyPlayed] = useState(true);
-  const [searchHistory, setSearchHistory] = useState(true);
+  useEffect(() => {
+    if (searchParams.get("sheet") === "avatar") {
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
-  // ── Section 7: Appearance
-  const [animations, setAnimations] = useState(true);
-  const [compactPlayer, setCompactPlayer] = useState(false);
+  useEffect(() => {
+    if (!sleepTimerEndsAt) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [sleepTimerEndsAt]);
+
+  const sleepCountdown = (() => {
+    if (!sleepTimerEndsAt) return "";
+    const diff = Math.max(0, sleepTimerEndsAt - nowMs);
+    if (diff <= 0) return "";
+    const mins = Math.floor(diff / 60000);
+    const secs = Math.floor((diff % 60000) / 1000);
+    return `${mins}:${String(secs).padStart(2, "0")} left`;
+  })();
 
   const fullName = user?.user_metadata?.full_name || "Listener";
-  const email = "Stored locally on this device";
+  const avatarId = user?.user_metadata?.avatar_id || DEFAULT_AVATAR_ID;
   const avatarUrl = user?.user_metadata?.avatar_url;
 
   const openSheet = (s: SheetType) => setActiveSheet(s);
   const closeSheet = () => setActiveSheet(null);
 
-  // ─── REAL ACTION HANDLERS ─────────────────────────────────
+  const handleOpenEditName = () => {
+    setEditFirstName(user?.firstName || fullName.split(" ")[0] || "");
+    setEditLastName(user?.lastName || "");
+    openSheet("editName");
+  };
 
-  // 1. Edit Display Name
+  // 1. Edit Display Name (First + Last)
   const handleSaveDisplayName = async () => {
-    const name = newDisplayName.trim();
-    if (!name) return;
+    const f = editFirstName.trim();
+    const l = editLastName.trim();
+    if (!f) {
+      toast.error("First name cannot be empty");
+      return;
+    }
     setSavingName(true);
     try {
-      const parts = name.split(/\s+/);
-      const first = parts[0] || name;
-      const last = parts.slice(1).join(" ") || user?.lastName || "";
-      updateName(first, last);
+      updateName(f, l);
       toast.success("Name updated!");
       closeSheet();
-      setNewDisplayName("");
     } catch {
       toast.error("Failed to update name");
     } finally {
@@ -178,24 +227,65 @@ export const Settings: React.FC = () => {
     }
   };
 
-  // 3. Clear Cache
+  // 2. Animated Avatar Upload / URL
+  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 1.5 * 1024 * 1024) {
+      toast.error("Please choose an image or GIF under 1.5 MB");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        updateAvatar("custom", reader.result);
+        toast.success("Animated profile picture updated!");
+        closeSheet();
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleApplyCustomUrl = () => {
+    const trimmed = customImageUrlInput.trim();
+    if (!trimmed) return;
+    if (!/^https?:\/\//i.test(trimmed) && !trimmed.startsWith("data:image/")) {
+      toast.error("Enter a valid image or GIF URL (https://...)");
+      return;
+    }
+    updateAvatar("custom", trimmed);
+    setCustomImageUrlInput("");
+    toast.success("Profile picture updated!");
+    closeSheet();
+  };
+
+  // 3. Clear Cache (Real)
   const handleClearCache = async () => {
     setClearingCache(true);
     try {
-      // Clear relevant localStorage keys (non-auth)
-      MUSICK_LS_KEYS.forEach((k) => { try { localStorage.removeItem(k); } catch {} });
-      // Clear all keys matching musick-cache, jiosaavn-cache, etc.
+      clearJioSaavnMemoryCache();
       Object.keys(localStorage).forEach((key) => {
-        if (key.includes("cache") || key.includes("jiosaavn")) {
-          try { localStorage.removeItem(key); } catch {}
+        if (
+          key.includes("cache") ||
+          key.includes("jiosaavn") ||
+          key.startsWith("musick_lrc_") ||
+          key.startsWith("musick_trans_") ||
+          key.startsWith("musick_popular_")
+        ) {
+          try {
+            localStorage.removeItem(key);
+          } catch {
+            /* ignore */
+          }
         }
       });
-      // Clear Cache API if available
       if ("caches" in window) {
         const names = await caches.keys();
         await Promise.all(names.map((n) => caches.delete(n)));
       }
-      toast.success("Cache cleared — 0 MB used");
+      queryClient.clear();
+      await refreshStorage();
+      toast.success("Cache cleared");
       closeSheet();
     } catch {
       toast.error("Failed to clear cache");
@@ -207,18 +297,34 @@ export const Settings: React.FC = () => {
   // 4. Reset Music Taste
   const handleResetTaste = async () => {
     try {
-      Object.keys(localStorage).forEach((key) => {
-        if (
-          key.includes(MUSICK_ONBOARDING_PREFIX) ||
-          key.includes(MUSICK_TASTE_PREFIX) ||
-          key.includes("artist_preferences") ||
-          key.includes("onboarding") ||
-          key.includes("user-seed-artists")
-        ) {
-          try { localStorage.removeItem(key); } catch {}
+      [
+        "musick-user-seed-artists",
+        "musick-pref-artists",
+        "musick-user-events",
+        "musick-onboarding-completed",
+      ].forEach((k) => {
+        try {
+          localStorage.removeItem(k);
+        } catch {
+          /* ignore */
         }
       });
-      toast.success("Music taste reset — pick new artists anytime!");
+      Object.keys(localStorage).forEach((key) => {
+        if (
+          key.includes("musick-onboarding") ||
+          key.includes("musick-taste") ||
+          key.includes("artist_preferences")
+        ) {
+          try {
+            localStorage.removeItem(key);
+          } catch {
+            /* ignore */
+          }
+        }
+      });
+      queryClient.invalidateQueries({ queryKey: ["user-seed-artists"] });
+      queryClient.invalidateQueries({ queryKey: ["home-music-engine"] });
+      toast.success("Music taste reset — pick your artists!");
       closeSheet();
       navigate("/onboarding");
     } catch {
@@ -229,18 +335,33 @@ export const Settings: React.FC = () => {
   // 5. Clear Personalisation Data
   const handleClearPersonalisation = async () => {
     try {
+      [
+        "musick-recently-played-v1",
+        "musick-top-tracks",
+        "musick-recent-search-items",
+        "musick-search-history",
+        "musick-user-events",
+      ].forEach((k) => {
+        try {
+          localStorage.removeItem(k);
+        } catch {
+          /* ignore */
+        }
+      });
       Object.keys(localStorage).forEach((key) => {
-        if (
-          key.includes("musick-") &&
-          !key.includes("theme") &&
-          !key.includes("local-profile")
-        ) {
-          try { localStorage.removeItem(key); } catch {}
+        if (key.includes("disliked")) {
+          try {
+            localStorage.removeItem(key);
+          } catch {
+            /* ignore */
+          }
         }
       });
       await clearAllHistory();
-      toast.success("Personalisation data cleared");
+      queryClient.invalidateQueries({ queryKey: ["home-music-engine"] });
+      toast.success("Personalisation data & history cleared");
       closeSheet();
+      refreshStorage();
     } catch {
       toast.error("Failed to clear data");
     }
@@ -251,17 +372,20 @@ export const Settings: React.FC = () => {
     setExportingData(true);
     try {
       const historyRes = await fetchRecentHistory(undefined, 500);
-      const data: Record<string, any> = {
+      const data = {
         exported_at: new Date().toISOString(),
         profile: {
           first_name: user?.firstName ?? "",
           last_name: user?.lastName ?? "",
           display_name: fullName,
+          avatar_id: avatarId,
         },
         selected_artists: getLocalSeedArtists(),
         liked_songs: JSON.parse(localStorage.getItem("musick-liked-songs-v1") || "{}"),
+        disliked_songs: getDislikedSongs(),
         listening_history: historyRes.data,
         playlists: JSON.parse(localStorage.getItem("musick-local-playlists-v1") || "[]"),
+        settings: JSON.parse(localStorage.getItem("musick-settings-v1") || "{}"),
       };
 
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
@@ -281,108 +405,124 @@ export const Settings: React.FC = () => {
   };
 
   // 7. Report a Problem
-  const handleSendReport = () => {
+  const handleSendReport = async () => {
+    const diagnostics = `${reportText}\n\n---\nUser: ${fullName}\nStorage: ${storageInfo.formattedTotal}\nQuality: ${audioQuality}\nApp Version: v1.1.0\nDate: ${new Date().toISOString()}`;
+    try {
+      await navigator.clipboard?.writeText(diagnostics);
+    } catch {
+      /* clipboard optional */
+    }
     const subject = encodeURIComponent("Musick — Problem Report");
-    const body = encodeURIComponent(
-      `${reportText}\n\n---\nUser: ${email}\nApp Version: v1.0.0\nDate: ${new Date().toISOString()}`
-    );
+    const body = encodeURIComponent(diagnostics);
     window.open(`mailto:support@musick.app?subject=${subject}&body=${body}`, "_blank");
-    toast.success("Opening email client...");
+    toast.success("Report copied & email client opened!");
     setReportText("");
     closeSheet();
   };
 
   return (
     <>
-      {/* ─── Page ─── */}
-      <div className="min-h-full pb-4">
+      <div className="min-h-full max-w-3xl mx-auto pb-6">
         {/* Sticky Header */}
         <div
-          className="sticky top-0 z-40 flex items-center gap-3 py-4 mb-4"
+          className="sticky top-0 z-30 flex items-center justify-between gap-3 py-3.5 px-1 mb-5 -mx-1"
           style={{
-            background: "rgba(0,0,0,0.88)",
+            background: "rgba(18,18,18,0.88)",
             backdropFilter: "blur(24px)",
             borderBottom: "1px solid rgba(255,255,255,0.06)",
           }}
         >
-          <motion.button
-            whileHover={{ scale: 1.08 }}
-            whileTap={{ scale: 0.92 }}
-            onClick={() => navigate(-1)}
-            className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0"
-            style={{
-              background: "rgba(255,255,255,0.07)",
-              border: "1px solid rgba(255,255,255,0.08)",
-            }}
-          >
-            <ArrowLeft className="w-4 h-4 text-white/70" />
-          </motion.button>
-          <h1
-            className="text-lg font-bold text-white"
-            style={{ fontFamily: "'Outfit', sans-serif", letterSpacing: "0.01em" }}
-          >
-            Settings
-          </h1>
+          <div className="flex items-center gap-3 min-w-0">
+            <motion.button
+              whileHover={{ scale: 1.08 }}
+              whileTap={{ scale: 0.92 }}
+              onClick={() => navigate(-1)}
+              aria-label="Go back"
+              className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 cursor-pointer"
+              style={{
+                background: "rgba(255,255,255,0.07)",
+                border: "1px solid rgba(255,255,255,0.08)",
+              }}
+            >
+              <ArrowLeft className="w-4 h-4 text-white/75" />
+            </motion.button>
+            <h1
+              className="text-lg font-bold text-white truncate"
+              style={{ fontFamily: "'Outfit', sans-serif", letterSpacing: "0.01em" }}
+            >
+              Settings
+            </h1>
+          </div>
+          {sleepCountdown && (
+            <span
+              className="text-xs font-semibold px-2.5 py-1 rounded-full shrink-0"
+              style={{
+                background: "rgba(var(--accent-rgb), 0.14)",
+                color: "var(--accent)",
+              }}
+            >
+              ⏱ {sleepCountdown}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-col gap-6">
-          {/* ══════════════════════════════════════════════════════
-              1 · ACCOUNT
-          ══════════════════════════════════════════════════════ */}
+          {/* 1 · ACCOUNT */}
           <SettingsSection title="Account" index={0}>
-            {/* Profile card */}
             <div
-              className="flex items-center gap-4 px-4 py-4 border-b"
+              className="flex items-center gap-3.5 sm:gap-4 px-4 py-4 border-b"
               style={{ borderColor: "rgba(255,255,255,0.05)" }}
             >
-              <div
-                className="w-14 h-14 rounded-2xl flex-shrink-0 overflow-hidden"
-                style={{ border: "2px solid var(--accent)", boxShadow: "0 0 16px var(--accent-glow)" }}
+              <button
+                type="button"
+                onClick={() => openSheet("avatar")}
+                aria-label="Change animated profile picture"
+                className="relative group flex-shrink-0 cursor-pointer"
               >
-                {avatarUrl ? (
-                  <img src={avatarUrl} alt={fullName} className="w-full h-full object-cover" />
-                ) : (
-                  <div
-                    className="w-full h-full flex items-center justify-center text-black text-xl font-bold"
-                    style={{ background: "var(--accent)" }}
-                  >
-                    {fullName[0]?.toUpperCase() ?? "U"}
-                  </div>
-                )}
-              </div>
+                <UserAvatar
+                  name={fullName}
+                  avatarId={avatarId}
+                  customAvatarUrl={avatarUrl}
+                  size={56}
+                />
+                <span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#181818] border border-white/20 flex items-center justify-center text-white group-hover:scale-110 transition-transform">
+                  <Edit3 className="w-3 h-3" />
+                </span>
+              </button>
+
               <div className="flex-1 min-w-0">
                 <p className="text-base font-semibold text-white truncate">{fullName}</p>
-                <p className="text-xs truncate mt-0.5" style={{ color: "rgba(255,255,255,0.40)" }}>
-                  {email}
+                <p className="text-xs truncate mt-0.5" style={{ color: "rgba(255,255,255,0.45)" }}>
+                  Saved locally on this device
                 </p>
-                {!user && (
-                  <span
-                    className="inline-block mt-1.5 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full"
-                    style={{ background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.45)" }}
-                  >
-                    Guest
-                  </span>
-                )}
               </div>
               <motion.button
-                whileHover={{ scale: 1.1 }}
-                whileTap={{ scale: 0.9 }}
-                onClick={() => { setNewDisplayName(fullName); openSheet("editName"); }}
-                className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0"
+                whileHover={{ scale: 1.08 }}
+                whileTap={{ scale: 0.92 }}
+                onClick={handleOpenEditName}
+                aria-label="Edit name"
+                className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 cursor-pointer"
                 style={{ background: "rgba(255,255,255,0.06)" }}
               >
-                <Edit3 className="w-3.5 h-3.5 text-white/50" />
+                <Edit3 className="w-4 h-4 text-white/65" />
               </motion.button>
             </div>
 
             <SettingsNavigationRow
+              icon={<ImageIcon />}
+              title="Animated Profile Picture"
+              description="Choose a cosmic animated avatar or upload your own GIF / photo"
+              value={avatarUrl ? "Custom" : ANIMATED_AVATAR_PRESETS.find((p) => p.id === avatarId)?.label || "Vinyl Aura"}
+              onClick={() => openSheet("avatar")}
+            />
+            <SettingsNavigationRow
               icon={<User />}
               title="Edit Name"
               description="Update your first and last name"
-              onClick={() => { setNewDisplayName(fullName); openSheet("editName"); }}
+              onClick={handleOpenEditName}
             />
             <SettingsRow
-              icon={<Mail />}
+              icon={<HardDriveDownload />}
               title="Storage Mode"
               description="All playlists, likes, and history stay in localStorage"
               trailing={
@@ -400,131 +540,125 @@ export const Settings: React.FC = () => {
             />
           </SettingsSection>
 
-          {/* ══════════════════════════════════════════════════════
-              2 · PLAYBACK
-          ══════════════════════════════════════════════════════ */}
+          {/* 2 · PLAYBACK */}
           <SettingsSection title="Playback" index={1}>
             <SettingsToggle
               icon={<Play />}
               title="Autoplay"
-              description="Continue playing similar music automatically"
+              description="Continue playing similar music automatically when queue ends"
               value={autoplay}
-              onChange={setAutoplay}
+              onChange={(v) => setSetting("autoplay", v)}
             />
             <SettingsSelect
               icon={<Gauge />}
               title="Audio Quality"
-              description="Set streaming quality"
+              description="Choose streaming bitrate (320kbps / 160kbps / 96kbps)"
               value={audioQuality}
               onClick={() => openSheet("audioQuality")}
             />
             <SettingsSlider
               icon={<Zap />}
               title="Crossfade"
-              description="Smooth transition between songs"
+              description="Smooth volume transition between songs"
               value={crossfade}
               min={0}
               max={12}
               step={1}
               unit="s"
-              onChange={setCrossfade}
+              onChange={(v) => setSetting("crossfade", v)}
             />
             <SettingsToggle
               icon={<Volume2 />}
               title="Volume Normalisation"
               description="Keep consistent loudness across tracks"
               value={volumeNorm}
-              onChange={setVolumeNorm}
+              onChange={(v) => setSetting("volumeNorm", v)}
             />
             <SettingsToggle
               icon={<Repeat />}
               title="Gapless Playback"
-              description="Remove silence between tracks"
+              description="Pre-buffer the next song for instant transitions"
               value={gapless}
-              onChange={setGapless}
+              onChange={(v) => setSetting("gapless", v)}
             />
             <SettingsSelect
               icon={<Timer />}
               title="Sleep Timer"
               description="Automatically pause music after a set time"
-              value={sleepTimer}
+              value={sleepCountdown ? `${sleepTimer} (${sleepCountdown})` : sleepTimer}
               onClick={() => openSheet("sleepTimer")}
               isLast
             />
           </SettingsSection>
 
-          {/* ══════════════════════════════════════════════════════
-              3 · RECOMMENDATIONS
-          ══════════════════════════════════════════════════════ */}
+          {/* 3 · RECOMMENDATIONS */}
           <SettingsSection title="Recommendations" index={2}>
             <SettingsToggle
               icon={<Sparkles />}
               title="Personalised Recommendations"
-              description="Tailor music suggestions to your taste"
+              description="Tailor home mixes to your selected artists & likes"
               value={personalised}
-              onChange={setPersonalised}
+              onChange={(v) => setSetting("personalised", v)}
             />
             <SettingsToggle
               icon={<Compass />}
               title="Discover Mode"
-              description="Surface new artists and genres"
+              description="Surface fresh adjacent artists before familiar favorites"
               value={discoverMode}
-              onChange={setDiscoverMode}
+              onChange={(v) => setSetting("discoverMode", v)}
             />
             <SettingsToggle
               icon={<History />}
               title="Use Listening History"
               description="Improve suggestions based on what you play"
               value={useHistory}
-              onChange={setUseHistory}
+              onChange={(v) => setSetting("useHistory", v)}
             />
             <SettingsToggle
               icon={<Layers />}
               title="Prefer Similar Genres"
-              description="Stay close to your favourite genres"
+              description="Stay close to your favourite artists' sound profile"
               value={preferSimilar}
-              onChange={setPreferSimilar}
+              onChange={(v) => setSetting("preferSimilar", v)}
             />
             <SettingsToggle
               icon={<RotateCcw />}
               title="Avoid Recently Played"
-              description="Reduce repeating songs you've heard lately"
+              description="Hide songs you've heard recently from recommendations"
               value={avoidRecent}
-              onChange={setAvoidRecent}
+              onChange={(v) => setSetting("avoidRecent", v)}
             />
             <SettingsDangerRow
               icon={<RotateCcw />}
               title="Reset Music Taste"
-              description="Start fresh with your recommendations"
+              description="Start fresh with artist selection onboarding"
               onClick={() => openSheet("resetTaste")}
               isLast
             />
           </SettingsSection>
 
-          {/* ══════════════════════════════════════════════════════
-              4 · LYRICS
-          ══════════════════════════════════════════════════════ */}
+          {/* 4 · LYRICS */}
           <SettingsSection title="Lyrics" index={3}>
             <SettingsToggle
               icon={<FileText />}
               title="Show Lyrics Automatically"
-              description="Display lyrics when a song starts"
+              description="Display lyrics automatically on song detail pages"
               value={autoLyrics}
-              onChange={setAutoLyrics}
+              onChange={(v) => setSetting("autoLyrics", v)}
             />
             <SettingsToggle
               icon={<Languages />}
               title="English Translation"
-              description="Show translated lyrics when available"
+              description="Translate non-English lyrics automatically"
               value={engTranslation}
-              onChange={setEngTranslation}
+              onChange={(v) => setSetting("engTranslation", v)}
             />
             <SettingsToggle
               icon={<AlignLeft />}
               title="Auto Scroll"
-              description="Lyrics scroll with the song automatically"
+              description="Synced lyrics scroll automatically with playback"
               value={autoScroll}
-              onChange={setAutoScroll}
+              onChange={(v) => setSetting("autoScroll", v)}
             />
             <SettingsSelect
               icon={<Type />}
@@ -536,100 +670,102 @@ export const Settings: React.FC = () => {
             />
           </SettingsSection>
 
-          {/* ══════════════════════════════════════════════════════
-              5 · DOWNLOADS & STORAGE
-          ══════════════════════════════════════════════════════ */}
+          {/* 5 · DOWNLOADS & STORAGE */}
           <SettingsSection title="Downloads & Storage" index={4}>
             <SettingsToggle
               icon={<Download />}
               title="Offline Music"
-              description="Save music for offline playback"
+              description="Automatically cache tracks you play for offline playback"
               value={offlineMusic}
-              onChange={setOfflineMusic}
+              onChange={(v) => setSetting("offlineMusic", v)}
             />
             <SettingsSelect
               icon={<Music />}
               title="Download Quality"
-              description="Quality of downloaded tracks"
+              description="Quality used when saving songs offline"
               value={downloadQuality}
               onClick={() => openSheet("downloadQuality")}
             />
             <SettingsToggle
               icon={<Wifi />}
               title="Wi-Fi Only Downloads"
-              description="Only download over Wi-Fi"
+              description="Only download offline audio when not on cellular"
               value={wifiOnly}
-              onChange={setWifiOnly}
+              onChange={(v) => setSetting("wifiOnly", v)}
             />
             <SettingsRow
               icon={<HardDrive />}
               title="Storage Used"
-              description="Cached audio and artwork"
+              description={`Cached data & ${storageInfo.offlineCount} offline ${storageInfo.offlineCount === 1 ? "track" : "tracks"}`}
               trailing={
-                <span className="text-xs" style={{ color: "rgba(255,255,255,0.35)" }}>
-                  142 MB
+                <span className="text-xs font-medium tabular-nums" style={{ color: "rgba(255,255,255,0.55)" }}>
+                  {storageInfo.formattedTotal}
                 </span>
               }
             />
             <SettingsNavigationRow
               icon={<Trash />}
               title="Clear Cache"
-              description="Free up space from temporary files"
-              onClick={() => openSheet("clearCache")}
+              description="Free up space from cached lyrics, API responses & audio"
+              onClick={() => {
+                refreshStorage();
+                openSheet("clearCache");
+              }}
               isLast
             />
           </SettingsSection>
 
-          {/* ══════════════════════════════════════════════════════
-              6 · PRIVACY & DATA
-          ══════════════════════════════════════════════════════ */}
+          {/* 6 · PRIVACY & DATA */}
           <SettingsSection title="Privacy & Data" index={5}>
             <SettingsToggle
               icon={<Eye />}
               title="Listening History"
-              description="Track what you've listened to"
+              description="Record detailed play counts in your history"
               value={listeningHistory}
-              onChange={setListeningHistory}
+              onChange={(v) => setSetting("listeningHistory", v)}
             />
             <SettingsToggle
               icon={<Clock />}
               title="Recently Played"
-              description="Show your recent listening activity"
+              description="Save & show Continue Listening on Home"
               value={recentlyPlayed}
-              onChange={setRecentlyPlayed}
+              onChange={(v) => setSetting("recentlyPlayed", v)}
             />
             <SettingsToggle
               icon={<Search />}
               title="Search History"
-              description="Save your past searches"
+              description="Save your past searches locally"
               value={searchHistory}
               onChange={(v) => {
-                setSearchHistory(v);
+                setSetting("searchHistory", v);
                 if (!v) {
-                  try { localStorage.removeItem("musick-search-history"); } catch {}
+                  try {
+                    localStorage.removeItem("musick-search-history");
+                    localStorage.removeItem("musick-recent-search-items");
+                  } catch {
+                    /* ignore */
+                  }
+                  toast.success("Search history disabled and cleared");
                 }
               }}
             />
             <SettingsNavigationRow
               icon={<Upload />}
               title="Export My Data"
-              description="Download a copy of your Musick data"
+              description="Download a JSON backup of your Musick library & settings"
               onClick={() => openSheet("exportData")}
             />
             <SettingsDangerRow
               icon={<Trash2 />}
               title="Clear Personalisation Data"
-              description="Reset your taste profile and history"
+              description="Clear history, recent searches, and disliked tracks"
               onClick={() => openSheet("clearPersonalisation")}
               isLast
             />
           </SettingsSection>
 
-          {/* ══════════════════════════════════════════════════════
-              7 · APPEARANCE
-          ══════════════════════════════════════════════════════ */}
+          {/* 7 · APPEARANCE */}
           <SettingsSection title="Appearance" index={6}>
-            {/* Theme / Accent Colour */}
             <div
               className="px-4 py-3.5 border-b"
               style={{ borderColor: "rgba(255,255,255,0.05)" }}
@@ -651,15 +787,17 @@ export const Settings: React.FC = () => {
                   {theme.label}
                 </span>
               </div>
-              <div className="pl-[44px] flex items-center gap-3">
+              <div className="pl-[44px] flex items-center flex-wrap gap-3">
                 {THEMES.map((t) => (
                   <motion.button
                     key={t.key}
+                    type="button"
                     whileHover={{ scale: 1.15 }}
                     whileTap={{ scale: 0.90 }}
                     onClick={() => { setTheme(t.key as ThemeKey); toast.success(`${t.label} theme applied`); }}
                     title={t.label}
-                    className="relative w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center"
+                    aria-label={`Apply ${t.label} theme`}
+                    className="relative w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center cursor-pointer"
                     style={{
                       background: t.color,
                       boxShadow: theme.key === t.key ? `0 0 0 3px rgba(255,255,255,0.15), 0 0 12px ${t.glow}` : "none",
@@ -684,32 +822,30 @@ export const Settings: React.FC = () => {
               title="Animations"
               description="Enable motion effects and transitions"
               value={animations}
-              onChange={setAnimations}
+              onChange={(v) => setSetting("animations", v)}
             />
             <SettingsToggle
               icon={<MonitorSmartphone />}
               title="Compact Player"
-              description="Reduce the size of the mini player bar"
+              description="Use a slimmer floating mini player bar"
               value={compactPlayer}
-              onChange={setCompactPlayer}
+              onChange={(v) => setSetting("compactPlayer", v)}
               isLast
             />
           </SettingsSection>
 
-          {/* ══════════════════════════════════════════════════════
-              8 · ABOUT
-          ══════════════════════════════════════════════════════ */}
+          {/* 8 · ABOUT */}
           <SettingsSection title="About" index={7}>
             <SettingsRow
-              icon={<Info />}
+              icon={<BrandLogo size={20} />}
               title="App Version"
               description="Musick for Web"
               trailing={
                 <span
                   className="text-xs font-medium px-2 py-0.5 rounded-full"
-                  style={{ background: "rgba(255,255,255,0.07)", color: "rgba(255,255,255,0.40)" }}
+                  style={{ background: "rgba(255,255,255,0.07)", color: "rgba(255,255,255,0.55)" }}
                 >
-                  v1.0.0
+                  v1.1.0
                 </span>
               }
             />
@@ -742,12 +878,106 @@ export const Settings: React.FC = () => {
       </div>
 
       {/* ═══════════════════════════════════════════════════════
-          BOTTOM SHEETS
+          BOTTOM SHEETS (Portaled & Scrollable)
       ═══════════════════════════════════════════════════════ */}
+
+      {/* Animated Profile Picture Picker */}
+      <SettingsBottomSheet isOpen={activeSheet === "avatar"} onClose={closeSheet} title="Animated Profile Picture">
+        <div className="flex flex-col gap-5">
+          <div className="flex items-center gap-4 p-3.5 rounded-2xl bg-white/[0.04] border border-white/[0.07]">
+            <UserAvatar
+              name={fullName}
+              avatarId={avatarId}
+              customAvatarUrl={avatarUrl}
+              size={58}
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-white truncate">{fullName}</p>
+              <p className="text-xs text-white/50 mt-0.5">
+                Pick an animated vibe or upload your favorite GIF / photo
+              </p>
+            </div>
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-white/50 mb-3">
+              Animated Presets
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {ANIMATED_AVATAR_PRESETS.map((preset) => {
+                const isSelected = !avatarUrl && avatarId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      updateAvatar(preset.id, undefined);
+                      toast.success(`${preset.label} avatar applied`);
+                    }}
+                    className={`flex flex-col items-center gap-2 p-3 rounded-2xl border transition-all cursor-pointer ${
+                      isSelected
+                        ? "bg-[rgba(var(--accent-rgb),0.12)] border-[var(--accent)]"
+                        : "bg-white/[0.03] border-white/[0.06] hover:bg-white/[0.06]"
+                    }`}
+                  >
+                    <UserAvatar name={fullName} avatarId={preset.id} size={48} />
+                    <div className="text-center min-w-0 w-full">
+                      <p className="text-xs font-semibold text-white truncate">{preset.label}</p>
+                      <p className="text-[10px] text-white/45 truncate">{preset.vibe}</p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3 pt-2 border-t border-white/[0.08]">
+            <p className="text-xs font-semibold uppercase tracking-wider text-white/50">
+              Custom GIF or Image
+            </p>
+            <label className="w-full py-3 px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.10] border border-white/10 text-sm font-semibold text-white flex items-center justify-center gap-2 cursor-pointer transition-colors">
+              <Upload className="w-4 h-4 text-[var(--accent)]" />
+              Upload GIF / Photo from Device
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleAvatarUpload}
+                className="hidden"
+              />
+            </label>
+
+            <div className="flex gap-2">
+              <input
+                type="url"
+                value={customImageUrlInput}
+                onChange={(e) => setCustomImageUrlInput(e.target.value)}
+                placeholder="Or paste animated GIF / image URL..."
+                className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-white/[0.06] border border-white/10 text-xs sm:text-sm text-white placeholder:text-white/35 outline-none focus:border-[var(--accent)]"
+              />
+              <button
+                type="button"
+                onClick={handleApplyCustomUrl}
+                disabled={!customImageUrlInput.trim()}
+                className="px-4 py-2.5 rounded-xl text-xs font-bold text-black disabled:opacity-40 cursor-pointer shrink-0"
+                style={{ background: "var(--accent)" }}
+              >
+                Use URL
+              </button>
+            </div>
+          </div>
+        </div>
+      </SettingsBottomSheet>
 
       {/* Sleep Timer */}
       <SettingsBottomSheet isOpen={activeSheet === "sleepTimer"} onClose={closeSheet} title="Sleep Timer">
-        <SleepTimerSheet value={sleepTimer} onChange={(v) => { setSleepTimer(v); closeSheet(); }} />
+        <SleepTimerSheet
+          value={sleepTimer}
+          onChange={(v) => {
+            setSleepTimerOption(v);
+            toast.success(v === "Off" ? "Sleep timer turned off" : `Sleep timer set: ${v}`);
+            closeSheet();
+          }}
+        />
       </SettingsBottomSheet>
 
       {/* Audio Quality */}
@@ -755,74 +985,99 @@ export const Settings: React.FC = () => {
         <AudioQualitySheet
           value={audioQuality}
           wifiOnly={wifiOnlyHighQuality}
-          onWifiOnlyChange={setWifiOnlyHighQuality}
-          onChange={(v) => { setAudioQuality(v); closeSheet(); }}
+          onWifiOnlyChange={(v) => setSetting("wifiOnlyHighQuality", v)}
+          onChange={(v) => {
+            setSetting("audioQuality", v);
+            toast.success(`Audio quality set to ${v}`);
+            closeSheet();
+          }}
         />
       </SettingsBottomSheet>
 
       {/* Lyrics Mode */}
       <SettingsBottomSheet isOpen={activeSheet === "lyricsMode"} onClose={closeSheet} title="Lyrics Display Mode">
-        <LyricsModeSheet value={lyricsMode} onChange={(v) => { setLyricsMode(v); closeSheet(); }} />
+        <LyricsModeSheet
+          value={lyricsMode}
+          onChange={(v) => {
+            setSetting("lyricsMode", v);
+            if (v !== "Original") setSetting("engTranslation", true);
+            toast.success(`Lyrics mode: ${v}`);
+            closeSheet();
+          }}
+        />
       </SettingsBottomSheet>
 
       {/* Download Quality */}
       <SettingsBottomSheet isOpen={activeSheet === "downloadQuality"} onClose={closeSheet} title="Download Quality">
-        <DownloadQualitySheet value={downloadQuality} onChange={(v) => { setDownloadQuality(v); closeSheet(); }} />
+        <DownloadQualitySheet
+          value={downloadQuality}
+          onChange={(v) => {
+            setSetting("downloadQuality", v);
+            toast.success(`Download quality set to ${v}`);
+            closeSheet();
+          }}
+        />
       </SettingsBottomSheet>
 
       {/* Edit Display Name */}
-      <SettingsBottomSheet isOpen={activeSheet === "editName"} onClose={closeSheet} title="Edit Display Name">
-        <div className="flex flex-col gap-4 pb-2">
-          <p className="text-sm" style={{ color: "rgba(255,255,255,0.45)" }}>
-            This name is shown on your profile and activity.
+      <SettingsBottomSheet isOpen={activeSheet === "editName"} onClose={closeSheet} title="Edit Name">
+        <div className="flex flex-col gap-4">
+          <p className="text-sm" style={{ color: "rgba(255,255,255,0.50)" }}>
+            Shown on your home greeting and profile.
           </p>
-          <input
-            type="text"
-            value={newDisplayName}
-            onChange={(e) => setNewDisplayName(e.target.value)}
-            placeholder="Enter new display name"
-            maxLength={40}
-            className="w-full px-4 py-3 rounded-xl text-white text-sm outline-none"
-            style={{
-              background: "rgba(255,255,255,0.07)",
-              border: "1px solid rgba(255,255,255,0.12)",
-            }}
-            onKeyDown={(e) => { if (e.key === "Enter") handleSaveDisplayName(); }}
-            autoFocus
-          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              type="text"
+              value={editFirstName}
+              onChange={(e) => setEditFirstName(e.target.value)}
+              placeholder="First name"
+              maxLength={30}
+              className="w-full px-4 py-3 rounded-xl text-white text-sm outline-none bg-white/[0.07] border border-white/15 focus:border-[var(--accent)]"
+              onKeyDown={(e) => { if (e.key === "Enter") handleSaveDisplayName(); }}
+              autoFocus
+            />
+            <input
+              type="text"
+              value={editLastName}
+              onChange={(e) => setEditLastName(e.target.value)}
+              placeholder="Last name"
+              maxLength={30}
+              className="w-full px-4 py-3 rounded-xl text-white text-sm outline-none bg-white/[0.07] border border-white/15 focus:border-[var(--accent)]"
+              onKeyDown={(e) => { if (e.key === "Enter") handleSaveDisplayName(); }}
+            />
+          </div>
           <div className="flex gap-3">
-            <motion.button
-              whileTap={{ scale: 0.97 }}
+            <button
+              type="button"
               onClick={closeSheet}
-              className="flex-1 py-3 rounded-xl text-sm font-medium"
-              style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.6)" }}
+              className="flex-1 py-3 rounded-xl text-sm font-medium bg-white/[0.06] text-white/70 cursor-pointer"
             >
               Cancel
-            </motion.button>
-            <motion.button
-              whileTap={{ scale: 0.97 }}
+            </button>
+            <button
+              type="button"
               onClick={handleSaveDisplayName}
-              disabled={savingName || !newDisplayName.trim()}
-              className="flex-1 py-3 rounded-xl text-sm font-semibold text-black disabled:opacity-50"
+              disabled={savingName || !editFirstName.trim()}
+              className="flex-1 py-3 rounded-xl text-sm font-semibold text-black disabled:opacity-50 cursor-pointer"
               style={{ background: "var(--accent)" }}
             >
               {savingName ? "Saving…" : "Save"}
-            </motion.button>
+            </button>
           </div>
         </div>
       </SettingsBottomSheet>
 
       {/* Reset Local Profile & Data */}
       <SettingsBottomSheet isOpen={activeSheet === "deleteAccount"} onClose={closeSheet} title="Reset Local Data">
-        <div className="flex flex-col gap-4 pb-2">
-          <div className="flex items-start gap-3 p-3 rounded-xl" style={{ background: "rgba(255,50,50,0.08)", border: "1px solid rgba(255,50,50,0.15)" }}>
-            <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: "rgba(255,80,80,0.85)" }} />
-            <p className="text-sm" style={{ color: "rgba(255,130,130,0.9)" }}>
+        <div className="flex flex-col gap-4">
+          <div className="flex items-start gap-3 p-3 rounded-xl bg-red-500/10 border border-red-500/20">
+            <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0 text-red-400" />
+            <p className="text-sm text-red-200/90">
               This clears your local profile, selected artists, playlists, liked songs, and listening history from this browser.
             </p>
           </div>
           <div>
-            <p className="text-xs mb-2" style={{ color: "rgba(255,255,255,0.40)" }}>
+            <p className="text-xs mb-2 text-white/45">
               Type <span className="font-bold text-white">RESET</span> to confirm
             </p>
             <input
@@ -830,24 +1085,27 @@ export const Settings: React.FC = () => {
               value={deleteConfirmText}
               onChange={(e) => setDeleteConfirmText(e.target.value)}
               placeholder="Type RESET"
-              className="w-full px-4 py-3 rounded-xl text-white text-sm outline-none"
-              style={{
-                background: "rgba(255,50,50,0.06)",
-                border: "1px solid rgba(255,50,50,0.20)",
-              }}
+              className="w-full px-4 py-3 rounded-xl text-white text-sm outline-none bg-red-500/10 border border-red-500/25"
             />
           </div>
-          <motion.button
-            whileTap={{ scale: 0.97 }}
-            onClick={() => {
-              if (deleteConfirmText !== "RESET") { toast.error('Type "RESET" to confirm'); return; }
+          <button
+            type="button"
+            onClick={async () => {
+              if (deleteConfirmText !== "RESET") {
+                toast.error('Type "RESET" to confirm');
+                return;
+              }
               localStorage.clear();
+              if ("caches" in window) {
+                const names = await caches.keys();
+                await Promise.all(names.map((n) => caches.delete(n)));
+              }
               resetProfile();
               closeSheet();
               toast.success("All local data reset!");
               navigate("/onboarding");
             }}
-            className="w-full py-3 rounded-xl text-sm font-semibold"
+            className="w-full py-3 rounded-xl text-sm font-semibold cursor-pointer"
             style={{
               background: deleteConfirmText === "RESET" ? "rgba(200,40,40,0.85)" : "rgba(255,50,50,0.10)",
               color: deleteConfirmText === "RESET" ? "#fff" : "rgba(255,80,80,0.50)",
@@ -855,150 +1113,145 @@ export const Settings: React.FC = () => {
             }}
           >
             Reset All Local Data
-          </motion.button>
+          </button>
         </div>
       </SettingsBottomSheet>
 
       {/* Clear Cache */}
       <SettingsBottomSheet isOpen={activeSheet === "clearCache"} onClose={closeSheet} title="Clear Cache">
-        <div className="flex flex-col gap-4 pb-2">
-          <div className="flex items-center gap-4 p-4 rounded-xl" style={{ background: "rgba(255,255,255,0.04)" }}>
-            <HardDrive className="w-8 h-8" style={{ color: "var(--accent)" }} />
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center gap-4 p-4 rounded-xl bg-white/[0.04]">
+            <HardDrive className="w-8 h-8 shrink-0" style={{ color: "var(--accent)" }} />
             <div>
-              <p className="text-base font-semibold text-white">142 MB</p>
-              <p className="text-xs" style={{ color: "rgba(255,255,255,0.40)" }}>Cached audio, thumbnails &amp; artwork</p>
+              <p className="text-base font-semibold text-white">{storageInfo.formattedTotal}</p>
+              <p className="text-xs text-white/45">
+                {storageInfo.offlineCount} offline audio {storageInfo.offlineCount === 1 ? "track" : "tracks"} &amp; cached lyrics/metadata
+              </p>
             </div>
           </div>
-          <p className="text-sm" style={{ color: "rgba(255,255,255,0.45)" }}>
-            Clearing the cache won't delete your liked songs or playlists. Your app may load slightly slower until new cache is built.
+          <p className="text-sm text-white/50">
+            Clearing the cache keeps your liked songs, playlists, and profile safe.
           </p>
           <div className="flex gap-3">
-            <motion.button whileTap={{ scale: 0.97 }} onClick={closeSheet}
-              className="flex-1 py-3 rounded-xl text-sm font-medium"
-              style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.6)" }}>
+            <button type="button" onClick={closeSheet}
+              className="flex-1 py-3 rounded-xl text-sm font-medium bg-white/[0.06] text-white/70 cursor-pointer">
               Cancel
-            </motion.button>
-            <motion.button whileTap={{ scale: 0.97 }} onClick={handleClearCache} disabled={clearingCache}
-              className="flex-1 py-3 rounded-xl text-sm font-semibold text-black disabled:opacity-50"
+            </button>
+            <button type="button" onClick={handleClearCache} disabled={clearingCache}
+              className="flex-1 py-3 rounded-xl text-sm font-semibold text-black disabled:opacity-50 cursor-pointer"
               style={{ background: "var(--accent)" }}>
               {clearingCache ? "Clearing…" : "Clear Cache"}
-            </motion.button>
+            </button>
           </div>
         </div>
       </SettingsBottomSheet>
 
       {/* Reset Music Taste */}
       <SettingsBottomSheet isOpen={activeSheet === "resetTaste"} onClose={closeSheet} title="Reset Music Taste">
-        <div className="flex flex-col gap-4 pb-2">
-          <div className="flex items-start gap-3 p-3 rounded-xl" style={{ background: "rgba(255,50,50,0.08)", border: "1px solid rgba(255,50,50,0.15)" }}>
-            <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: "rgba(255,80,80,0.85)" }} />
-            <p className="text-sm" style={{ color: "rgba(255,130,130,0.9)" }}>
-              Your artist preferences and taste profile will be deleted. Recommendations will reset and you'll be taken through onboarding again.
+        <div className="flex flex-col gap-4">
+          <div className="flex items-start gap-3 p-3 rounded-xl bg-red-500/10 border border-red-500/20">
+            <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0 text-red-400" />
+            <p className="text-sm text-red-200/90">
+              Your selected artists and taste signals will be reset and you'll pick artists again.
             </p>
           </div>
           <div className="flex gap-3">
-            <motion.button whileTap={{ scale: 0.97 }} onClick={closeSheet}
-              className="flex-1 py-3 rounded-xl text-sm font-medium"
-              style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.6)" }}>
+            <button type="button" onClick={closeSheet}
+              className="flex-1 py-3 rounded-xl text-sm font-medium bg-white/[0.06] text-white/70 cursor-pointer">
               Cancel
-            </motion.button>
-            <motion.button whileTap={{ scale: 0.97 }} onClick={handleResetTaste}
-              className="flex-1 py-3 rounded-xl text-sm font-semibold"
-              style={{ background: "rgba(200,40,40,0.85)", color: "#fff" }}>
+            </button>
+            <button type="button" onClick={handleResetTaste}
+              className="flex-1 py-3 rounded-xl text-sm font-semibold bg-red-600/85 text-white cursor-pointer">
               Reset Taste
-            </motion.button>
+            </button>
           </div>
         </div>
       </SettingsBottomSheet>
 
       {/* Clear Personalisation Data */}
       <SettingsBottomSheet isOpen={activeSheet === "clearPersonalisation"} onClose={closeSheet} title="Clear Personalisation Data">
-        <div className="flex flex-col gap-4 pb-2">
-          <p className="text-sm" style={{ color: "rgba(255,255,255,0.50)" }}>
-            This will clear your listening history, recently played, and search history. Your playlists and liked songs are not affected.
+        <div className="flex flex-col gap-4">
+          <p className="text-sm text-white/55">
+            This clears your listening history, recently played, search history, and hidden tracks. Playlists and liked songs stay intact.
           </p>
           <div className="flex gap-3">
-            <motion.button whileTap={{ scale: 0.97 }} onClick={closeSheet}
-              className="flex-1 py-3 rounded-xl text-sm font-medium"
-              style={{ background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.6)" }}>
+            <button type="button" onClick={closeSheet}
+              className="flex-1 py-3 rounded-xl text-sm font-medium bg-white/[0.06] text-white/70 cursor-pointer">
               Cancel
-            </motion.button>
-            <motion.button whileTap={{ scale: 0.97 }} onClick={handleClearPersonalisation}
-              className="flex-1 py-3 rounded-xl text-sm font-semibold"
-              style={{ background: "rgba(200,40,40,0.85)", color: "#fff" }}>
+            </button>
+            <button type="button" onClick={handleClearPersonalisation}
+              className="flex-1 py-3 rounded-xl text-sm font-semibold bg-red-600/85 text-white cursor-pointer">
               Clear Data
-            </motion.button>
+            </button>
           </div>
         </div>
       </SettingsBottomSheet>
 
       {/* Export Data */}
       <SettingsBottomSheet isOpen={activeSheet === "exportData"} onClose={closeSheet} title="Export My Data">
-        <div className="flex flex-col gap-4 pb-2">
+        <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
             {[
-              { label: "Liked Songs", desc: "All songs you've liked" },
-              { label: "Playlists", desc: "Your created playlists" },
-              { label: "Listening History", desc: "Up to 500 recent plays" },
+              { label: "Profile & Selected Artists", desc: "Your name, avatar, and seed artists" },
+              { label: "Liked Songs & Playlists", desc: "All saved songs, playlists, and share codes" },
+              { label: "Listening History & Settings", desc: "Up to 500 recent plays and preferences" },
             ].map((item) => (
-              <div key={item.label} className="flex items-center gap-3 px-3 py-2.5 rounded-xl"
-                style={{ background: "rgba(255,255,255,0.04)" }}>
+              <div key={item.label} className="flex items-center gap-3 px-3 py-2.5 rounded-xl bg-white/[0.04]">
                 <Check className="w-4 h-4 flex-shrink-0" style={{ color: "var(--accent)" }} />
                 <div>
                   <p className="text-sm font-medium text-white">{item.label}</p>
-                  <p className="text-xs" style={{ color: "rgba(255,255,255,0.40)" }}>{item.desc}</p>
+                  <p className="text-xs text-white/45">{item.desc}</p>
                 </div>
               </div>
             ))}
           </div>
-          <p className="text-xs" style={{ color: "rgba(255,255,255,0.35)" }}>
-            Data will be downloaded as a <strong className="text-white">JSON file</strong>.
-          </p>
-          <motion.button whileTap={{ scale: 0.97 }} onClick={handleExportData} disabled={exportingData}
-            className="w-full py-3 rounded-xl text-sm font-semibold text-black disabled:opacity-50 flex items-center justify-center gap-2"
-            style={{ background: "var(--accent)" }}>
+          <button
+            type="button"
+            onClick={handleExportData}
+            disabled={exportingData}
+            className="w-full py-3 rounded-xl text-sm font-semibold text-black disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
+            style={{ background: "var(--accent)" }}
+          >
             <Download className="w-4 h-4" />
-            {exportingData ? "Exporting…" : "Download My Data"}
-          </motion.button>
+            {exportingData ? "Exporting…" : "Download My Data (.json)"}
+          </button>
         </div>
       </SettingsBottomSheet>
 
       {/* Report a Problem */}
       <SettingsBottomSheet isOpen={activeSheet === "reportProblem"} onClose={closeSheet} title="Report a Problem">
-        <div className="flex flex-col gap-4 pb-2">
+        <div className="flex flex-col gap-4">
           <textarea
             value={reportText}
             onChange={(e) => setReportText(e.target.value)}
             placeholder="Describe the issue you're experiencing…"
             rows={4}
-            className="w-full px-4 py-3 rounded-xl text-white text-sm outline-none resize-none"
-            style={{
-              background: "rgba(255,255,255,0.07)",
-              border: "1px solid rgba(255,255,255,0.12)",
-            }}
+            className="w-full px-4 py-3 rounded-xl text-white text-sm outline-none resize-none bg-white/[0.07] border border-white/15"
           />
-          <motion.button whileTap={{ scale: 0.97 }} onClick={handleSendReport}
+          <button
+            type="button"
+            onClick={handleSendReport}
             disabled={!reportText.trim()}
-            className="w-full py-3 rounded-xl text-sm font-semibold text-black disabled:opacity-40 flex items-center justify-center gap-2"
-            style={{ background: "var(--accent)" }}>
+            className="w-full py-3 rounded-xl text-sm font-semibold text-black disabled:opacity-40 flex items-center justify-center gap-2 cursor-pointer"
+            style={{ background: "var(--accent)" }}
+          >
             <Send className="w-4 h-4" />
-            Send Report
-          </motion.button>
+            Copy Diagnostics &amp; Send
+          </button>
         </div>
       </SettingsBottomSheet>
 
       {/* Privacy Policy */}
       <SettingsBottomSheet isOpen={activeSheet === "privacyPolicy"} onClose={closeSheet} title="Privacy Policy">
-        <div className="flex flex-col gap-3 pb-2 max-h-64 overflow-y-auto">
+        <div className="flex flex-col gap-3">
           {[
-            { title: "Data We Collect", body: "We collect your listening history, liked songs, and playlists to personalise your experience. We do not sell your data to third parties." },
-            { title: "How We Use Your Data", body: "Your data is used exclusively to power recommendations, sync your library, and improve the Musick experience." },
-            { title: "Data Storage", body: "All profile preferences, playlists, liked songs, and listening history are stored locally in your browser's localStorage." },
-            { title: "Your Rights", body: "You can export, clear, or delete your data at any time from Settings → Privacy & Data." },
+            { title: "Data We Store Locally", body: "Your name, animated avatar, listening history, liked songs, playlists, and settings are stored strictly in your browser's localStorage and Cache Storage." },
+            { title: "No Remote Account Tracking", body: "Musick runs without sign-up walls or server-side personal profiles. We do not sell or share your listening profile." },
+            { title: "Your Rights", body: "Export, clear, or reset all data anytime from Settings." },
           ].map((s) => (
-            <div key={s.title} className="p-3 rounded-xl" style={{ background: "rgba(255,255,255,0.04)" }}>
+            <div key={s.title} className="p-3 rounded-xl bg-white/[0.04]">
               <p className="text-sm font-semibold text-white mb-1">{s.title}</p>
-              <p className="text-xs leading-relaxed" style={{ color: "rgba(255,255,255,0.50)" }}>{s.body}</p>
+              <p className="text-xs leading-relaxed text-white/55">{s.body}</p>
             </div>
           ))}
         </div>
@@ -1006,16 +1259,15 @@ export const Settings: React.FC = () => {
 
       {/* Terms of Service */}
       <SettingsBottomSheet isOpen={activeSheet === "terms"} onClose={closeSheet} title="Terms of Service">
-        <div className="flex flex-col gap-3 pb-2 max-h-64 overflow-y-auto">
+        <div className="flex flex-col gap-3">
           {[
-            { title: "Use of Service", body: "Musick is provided for personal, non-commercial use. You agree not to redistribute, reverse-engineer, or misuse the service." },
-            { title: "Content", body: "All music streamed through Musick is sourced via public APIs. We do not host audio files. Rights belong to respective artists and labels." },
-            { title: "Accounts", body: "You are responsible for maintaining the confidentiality of your account. Musick reserves the right to terminate accounts that violate these terms." },
-            { title: "Liability", body: "Musick is provided 'as is' without warranty. We are not liable for interruptions or data loss." },
+            { title: "Use of Service", body: "Musick is provided for personal, non-commercial listening and playlist sharing." },
+            { title: "Content", body: "Audio metadata, streams, and lyrics are fetched from public APIs; rights belong to respective artists and labels." },
+            { title: "Liability", body: "Musick is provided 'as is' without warranty." },
           ].map((s) => (
-            <div key={s.title} className="p-3 rounded-xl" style={{ background: "rgba(255,255,255,0.04)" }}>
+            <div key={s.title} className="p-3 rounded-xl bg-white/[0.04]">
               <p className="text-sm font-semibold text-white mb-1">{s.title}</p>
-              <p className="text-xs leading-relaxed" style={{ color: "rgba(255,255,255,0.50)" }}>{s.body}</p>
+              <p className="text-xs leading-relaxed text-white/55">{s.body}</p>
             </div>
           ))}
         </div>
@@ -1023,7 +1275,7 @@ export const Settings: React.FC = () => {
 
       {/* Open Source Licences */}
       <SettingsBottomSheet isOpen={activeSheet === "openSourceLicences"} onClose={closeSheet} title="Open Source Licences">
-        <div className="flex flex-col gap-2 pb-2 max-h-72 overflow-y-auto">
+        <div className="flex flex-col gap-2">
           {[
             { name: "React", version: "19.2.6", licence: "MIT" },
             { name: "Framer Motion", version: "12.x", licence: "MIT" },
@@ -1035,14 +1287,12 @@ export const Settings: React.FC = () => {
             { name: "Fuse.js", version: "7.x", licence: "Apache-2.0" },
             { name: "react-hot-toast", version: "2.x", licence: "MIT" },
           ].map((lib) => (
-            <div key={lib.name} className="flex items-center justify-between px-3 py-2.5 rounded-xl"
-              style={{ background: "rgba(255,255,255,0.04)" }}>
+            <div key={lib.name} className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.04]">
               <div>
                 <p className="text-sm font-medium text-white">{lib.name}</p>
-                <p className="text-xs" style={{ color: "rgba(255,255,255,0.35)" }}>v{lib.version}</p>
+                <p className="text-xs text-white/40">v{lib.version}</p>
               </div>
-              <span className="text-xs px-2 py-0.5 rounded-full"
-                style={{ background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.50)" }}>
+              <span className="text-xs px-2 py-0.5 rounded-full bg-white/[0.08] text-white/55">
                 {lib.licence}
               </span>
             </div>
@@ -1053,42 +1303,39 @@ export const Settings: React.FC = () => {
   );
 };
 
-// ─── Sleep Timer Sheet ────────────────────────────────────────
 const SLEEP_OPTIONS: SleepTimerOption[] = [
   "Off", "5 min", "10 min", "15 min", "30 min", "60 min", "End of current song",
 ];
 const SleepTimerSheet: React.FC<{ value: SleepTimerOption; onChange: (v: SleepTimerOption) => void }> = ({ value, onChange }) => (
-  <div className="flex flex-col gap-1 pb-2">
+  <div className="flex flex-col gap-1.5">
     {SLEEP_OPTIONS.map((opt) => <SheetOption key={opt} label={opt} selected={value === opt} onClick={() => onChange(opt)} />)}
   </div>
 );
 
-// ─── Audio Quality Sheet ──────────────────────────────────────
 const AUDIO_OPTIONS: AudioQualityOption[] = ["Data Saver", "Normal", "High"];
 const AUDIO_DESCRIPTIONS: Record<AudioQualityOption, string> = {
-  "Data Saver": "Lower bitrate, uses less data",
-  "Normal": "Balanced quality and data use",
-  "High": "Best quality, uses more data",
+  "Data Saver": "Lower bitrate (48–96 kbps), uses less data",
+  "Normal": "Balanced quality (160 kbps)",
+  "High": "Best quality (320 kbps), uses more data",
 };
 const AudioQualitySheet: React.FC<{
   value: AudioQualityOption; wifiOnly: boolean;
   onWifiOnlyChange: (v: boolean) => void; onChange: (v: AudioQualityOption) => void;
 }> = ({ value, wifiOnly, onWifiOnlyChange, onChange }) => (
-  <div className="flex flex-col gap-1 pb-2">
+  <div className="flex flex-col gap-1.5">
     {AUDIO_OPTIONS.map((opt) => (
       <SheetOption key={opt} label={opt} description={AUDIO_DESCRIPTIONS[opt]} selected={value === opt} onClick={() => onChange(opt)} />
     ))}
-    <div className="flex items-center justify-between mt-3 pt-3" style={{ borderTop: "1px solid rgba(255,255,255,0.06)" }}>
-      <div>
+    <div className="flex items-center justify-between mt-3 pt-3 border-t border-white/[0.07]">
+      <div className="pr-3">
         <p className="text-sm font-medium text-white">Wi-Fi Only High Quality</p>
-        <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.35)" }}>Use High quality only when on Wi-Fi</p>
+        <p className="text-xs mt-0.5 text-white/40">Automatically drop to Normal on cellular</p>
       </div>
       <SheetToggle value={wifiOnly} onChange={onWifiOnlyChange} />
     </div>
   </div>
 );
 
-// ─── Lyrics Mode Sheet ────────────────────────────────────────
 const LYRICS_OPTIONS: LyricsModeOption[] = ["Original", "English", "Both"];
 const LYRICS_DESCRIPTIONS: Record<LyricsModeOption, string> = {
   "Original": "Show lyrics in the original language",
@@ -1096,73 +1343,75 @@ const LYRICS_DESCRIPTIONS: Record<LyricsModeOption, string> = {
   "Both": "Show original and translation side by side",
 };
 const LyricsModeSheet: React.FC<{ value: LyricsModeOption; onChange: (v: LyricsModeOption) => void }> = ({ value, onChange }) => (
-  <div className="flex flex-col gap-1 pb-2">
+  <div className="flex flex-col gap-1.5">
     {LYRICS_OPTIONS.map((opt) => (
       <SheetOption key={opt} label={opt} description={LYRICS_DESCRIPTIONS[opt]} selected={value === opt} onClick={() => onChange(opt)} />
     ))}
   </div>
 );
 
-// ─── Download Quality Sheet ───────────────────────────────────
 const DOWNLOAD_OPTIONS: DownloadQualityOption[] = ["Normal", "High", "Very High"];
 const DOWNLOAD_DESCRIPTIONS: Record<DownloadQualityOption, string> = {
-  "Normal": "Smaller file sizes, lower quality",
-  "High": "Good quality, moderate file sizes",
-  "Very High": "Best quality, largest file sizes",
+  "Normal": "Smaller file sizes (96–160 kbps)",
+  "High": "Good quality (160 kbps), moderate file sizes",
+  "Very High": "Best quality (320 kbps), largest file sizes",
 };
 const DownloadQualitySheet: React.FC<{ value: DownloadQualityOption; onChange: (v: DownloadQualityOption) => void }> = ({ value, onChange }) => (
-  <div className="flex flex-col gap-1 pb-2">
+  <div className="flex flex-col gap-1.5">
     {DOWNLOAD_OPTIONS.map((opt) => (
       <SheetOption key={opt} label={opt} description={DOWNLOAD_DESCRIPTIONS[opt]} selected={value === opt} onClick={() => onChange(opt)} />
     ))}
   </div>
 );
 
-// ─── Shared Sheet Option Row ─────────────────────────────────
 const SheetOption: React.FC<{ label: string; description?: string; selected: boolean; onClick: () => void }> = ({ label, description, selected, onClick }) => (
-  <motion.button
-    whileTap={{ scale: 0.98 }}
+  <button
+    type="button"
     onClick={onClick}
-    className="w-full flex items-center justify-between px-4 py-3.5 rounded-xl text-left transition-colors"
+    className="w-full flex items-center justify-between px-4 py-3.5 rounded-xl text-left transition-colors cursor-pointer active:scale-[0.99]"
     style={{
-      background: selected ? "rgba(var(--accent-rgb),0.10)" : "rgba(255,255,255,0.03)",
-      border: selected ? "1px solid rgba(var(--accent-rgb),0.25)" : "1px solid rgba(255,255,255,0.05)",
+      background: selected ? "rgba(var(--accent-rgb),0.12)" : "rgba(255,255,255,0.03)",
+      border: selected ? "1px solid rgba(var(--accent-rgb),0.30)" : "1px solid rgba(255,255,255,0.06)",
     }}
-    onMouseEnter={(e) => { if (!selected) e.currentTarget.style.background = "rgba(255,255,255,0.06)"; }}
-    onMouseLeave={(e) => { if (!selected) e.currentTarget.style.background = "rgba(255,255,255,0.03)"; }}
   >
-    <div>
-      <p className="text-sm font-medium" style={{ color: selected ? "var(--accent)" : "rgba(255,255,255,0.85)" }}>{label}</p>
-      {description && <p className="text-xs mt-0.5" style={{ color: "rgba(255,255,255,0.35)" }}>{description}</p>}
+    <div className="min-w-0 pr-2">
+      <p className="text-sm font-medium" style={{ color: selected ? "var(--accent)" : "rgba(255,255,255,0.88)" }}>{label}</p>
+      {description && <p className="text-xs mt-0.5 text-white/45">{description}</p>}
     </div>
-    <AnimatePresence mode="wait">
-      {selected ? (
-        <motion.div key="check" initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }}
-          transition={{ type: "spring", stiffness: 500, damping: 30 }}
-          className="w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 ml-3"
-          style={{ background: "var(--accent)" }}>
-          <Check className="w-3 h-3 text-black" strokeWidth={3} />
-        </motion.div>
-      ) : (
-        <div key="empty" className="w-5 h-5 rounded-full flex-shrink-0 ml-3"
-          style={{ border: "1.5px solid rgba(255,255,255,0.15)" }} />
-      )}
-    </AnimatePresence>
-  </motion.button>
+    {selected ? (
+      <span
+        className="w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 ml-2"
+        style={{ background: "var(--accent)" }}
+      >
+        <Check className="w-3 h-3 text-black" strokeWidth={3} />
+      </span>
+    ) : (
+      <span
+        className="w-5 h-5 rounded-full flex-shrink-0 ml-2"
+        style={{ border: "1.5px solid rgba(255,255,255,0.20)" }}
+      />
+    )}
+  </button>
 );
 
-// ─── Inline Sheet Toggle ─────────────────────────────────────
 const SheetToggle: React.FC<{ value: boolean; onChange: (v: boolean) => void }> = ({ value, onChange }) => (
-  <button onClick={() => onChange(!value)} className="relative flex-shrink-0"
+  <button
+    type="button"
+    onClick={() => onChange(!value)}
+    className="relative flex-shrink-0 cursor-pointer"
     style={{
-      width: 44, height: 26, borderRadius: 13,
+      width: 44,
+      height: 26,
+      borderRadius: 13,
       background: value ? "var(--accent)" : "rgba(255,255,255,0.12)",
       transition: "background 0.25s ease",
       boxShadow: value ? "0 0 12px var(--accent-glow)" : "none",
-    }}>
-    <motion.div className="absolute top-[3px] left-[3px] w-5 h-5 rounded-full"
-      style={{ background: "#ffffff", boxShadow: "0 1px 4px rgba(0,0,0,0.4)" }}
+    }}
+  >
+    <motion.div
+      className="absolute top-[3px] left-[3px] w-5 h-5 rounded-full bg-white shadow"
       animate={{ x: value ? 18 : 0 }}
-      transition={{ type: "spring", stiffness: 500, damping: 35 }} />
+      transition={{ type: "spring", stiffness: 500, damping: 35 }}
+    />
   </button>
 );

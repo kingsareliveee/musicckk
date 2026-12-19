@@ -5,7 +5,13 @@ import { useRecentlyPlayed } from "../hooks/useRecentlyPlayed";
 import { getSongById } from "../lib/jiosaavn";
 import { upsertListeningHistory, guestUpsert } from "../lib/listeningHistory";
 import { useLibraryStore } from "../store/useLibraryStore";
+import {
+  cacheTrackOffline,
+  getOfflineTrackUrl,
+  useSettingsStore,
+} from "../store/useSettingsStore";
 import { logUserEvent } from "../services/musicEngine";
+import toast from "react-hot-toast";
 
 /**
  * AudioProvider — Bridges singleton AudioEngine with the Zustand player store.
@@ -33,6 +39,9 @@ async function maybeCommitHistory(
   totalDurationSeconds: number,
   userId: string | null,
 ): Promise<void> {
+  const { listeningHistory } = useSettingsStore.getState();
+  if (!listeningHistory) return;
+
   if (!session.completedEventLogged && totalDurationSeconds > 0 && session.accumulatedSeconds >= totalDurationSeconds * 0.8) {
     session.completedEventLogged = true;
     logUserEvent("play_completed", session.song.title, session.song.artist);
@@ -161,13 +170,26 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
     audioEngine.setCallbacks({
       onTimeUpdate: (time) => {
         storeRef.current.setCurrentTime(time);
+        const totalDur = storeRef.current.duration || 0;
+        const { crossfade, listeningHistory } = useSettingsStore.getState();
+
+        // Crossfade ramp-out in final `crossfade` seconds
+        if (crossfade > 0 && totalDur > crossfade + 2) {
+          const remaining = totalDur - time;
+          if (remaining <= crossfade && remaining > 0) {
+            audioEngine.setFadeMultiplier(Math.max(0.05, remaining / crossfade));
+          } else if (time > Math.min(crossfade, 3) + 0.3 && remaining > crossfade) {
+            audioEngine.setFadeMultiplier(1);
+          }
+        }
+
         if (currentListenSession) {
           currentListenSession.accumulatedSeconds = Math.max(
             currentListenSession.accumulatedSeconds,
             time
           );
-          const totalDur = storeRef.current.duration || 0;
           if (
+            listeningHistory &&
             !currentListenSession.completedEventLogged &&
             totalDur > 0 &&
             currentListenSession.accumulatedSeconds >= totalDur * 0.8
@@ -220,12 +242,22 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
       },
       onEnded: () => {
         storeRef.current.setIsBuffering(false);
+        audioEngine.setFadeMultiplier(1);
         recoveryAttemptCount = 0;
         if (currentListenSession && !currentListenSession.committed) {
           const totalDur = storeRef.current.duration || 0;
           currentListenSession.accumulatedSeconds = totalDur;
           maybeCommitHistory(currentListenSession, totalDur, userRef.current).catch(console.error);
         }
+
+        const settings = useSettingsStore.getState();
+        if (settings.sleepTimer === "End of current song") {
+          storeRef.current.setIsPlaying(false);
+          settings.clearSleepTimer();
+          toast.success("Sleep timer: paused at end of song");
+          return;
+        }
+
         storeRef.current.playNext();
       },
       onError: (errorMsg) => {
@@ -246,11 +278,32 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
       },
     });
 
+    audioEngine.setVolumeNormalization(useSettingsStore.getState().volumeNorm);
     audioEngine.setVolume(usePlayerStore.getState().volume);
 
+    const unsubSettings = useSettingsStore.subscribe((s) => {
+      audioEngine.setVolumeNormalization(s.volumeNorm);
+    });
+
     return () => {
+      unsubSettings();
       audioEngine.setCallbacks({});
     };
+  }, []);
+
+  // ── SLEEP TIMER COUNTDOWN WATCHER ─────────────────────────────────────
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      const { sleepTimerEndsAt, clearSleepTimer } = useSettingsStore.getState();
+      if (!sleepTimerEndsAt) return;
+      if (Date.now() >= sleepTimerEndsAt) {
+        audioEngine.pause();
+        storeRef.current.setIsPlaying(false);
+        clearSleepTimer();
+        toast.success("Sleep timer ended — playback paused");
+      }
+    }, 1000);
+    return () => window.clearInterval(interval);
   }, []);
 
   // ── MEDIA SESSION API INTEGRATION ────────────────────────────────────
@@ -295,25 +348,32 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
     });
   }, []);
 
-  // ── PRELOAD NEXT SONG STREAM IN BACKGROUND ───────────────────────────
+  // ── PRELOAD NEXT SONG STREAM IN BACKGROUND (GAPLESS + QUALITY) ──────
   useEffect(() => {
     const unsub = usePlayerStore.subscribe((state) => {
       const isPlaying = state.isPlaying;
       const nextSong = state.queue[0];
-      if (isPlaying && nextSong && !nextSong.streamUrl) {
-        // Resolve streamUrl for the next song in background without blocking
-        getSongById(nextSong.videoId)
-          .then((fresh) => {
-            if (fresh?.streamUrl) {
-              const currentQueue = usePlayerStore.getState().queue;
-              if (currentQueue[0]?.videoId === nextSong.videoId) {
-                const updatedQueue = [...currentQueue];
-                updatedQueue[0] = { ...updatedQueue[0], streamUrl: fresh.streamUrl };
-                usePlayerStore.setState({ queue: updatedQueue });
+      const { gapless } = useSettingsStore.getState();
+      if (isPlaying && nextSong) {
+        if (!nextSong.streamUrl) {
+          getSongById(nextSong.videoId)
+            .then((fresh) => {
+              if (fresh?.streamUrl) {
+                const currentQueue = usePlayerStore.getState().queue;
+                if (currentQueue[0]?.videoId === nextSong.videoId) {
+                  const updatedQueue = [...currentQueue];
+                  updatedQueue[0] = { ...updatedQueue[0], streamUrl: fresh.streamUrl };
+                  usePlayerStore.setState({ queue: updatedQueue });
+                }
+                if (gapless) {
+                  audioEngine.preloadNext(nextSong.videoId, fresh.streamUrl);
+                }
               }
-            }
-          })
-          .catch(() => {});
+            })
+            .catch(() => {});
+        } else if (gapless) {
+          audioEngine.preloadNext(nextSong.videoId, nextSong.streamUrl);
+        }
       }
     });
     return unsub;
@@ -352,11 +412,20 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
 
         (async () => {
           try {
-            let streamUrl = song.streamUrl;
+            const { audioQuality, offlineMusic, crossfade } = useSettingsStore.getState();
+            let streamUrl = await getOfflineTrackUrl(song.videoId);
 
             if (!streamUrl) {
-              const fresh = await getSongById(song.videoId);
-              streamUrl = fresh?.streamUrl;
+              // Fetch with user's configured Audio Quality setting
+              const isCatalogPreview =
+                song.videoId.startsWith("itunes-") ||
+                song.videoId.startsWith("deezer-");
+              if (!isCatalogPreview && (!song.streamUrl || audioQuality !== "High")) {
+                const fresh = await getSongById(song.videoId);
+                streamUrl = fresh?.streamUrl || song.streamUrl || null;
+              } else {
+                streamUrl = song.streamUrl || null;
+              }
             }
 
             if (loadToken !== globalLoadToken) return;
@@ -369,6 +438,21 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
 
             globalLoadedVideoId = song.videoId;
             audioEngine.load(song.videoId, streamUrl);
+            if (crossfade > 0) {
+              audioEngine.fadeIn(Math.min(crossfade, 3) * 1000);
+            } else {
+              audioEngine.setFadeMultiplier(1);
+            }
+
+            if (offlineMusic && !streamUrl.startsWith("blob:")) {
+              const dlQuality = useSettingsStore.getState().downloadQuality;
+              getSongById(song.videoId, dlQuality)
+                .then((dlSong) => {
+                  const targetUrl = dlSong?.streamUrl || streamUrl!;
+                  return cacheTrackOffline(song.videoId, targetUrl, true);
+                })
+                .catch(() => {});
+            }
 
             currentListenSession = {
               videoId: song.videoId,

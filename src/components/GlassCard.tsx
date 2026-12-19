@@ -32,8 +32,7 @@ export const GlassCard: React.FC<GlassCardProps> = ({
   const isActive = !!(song && currentSong?.videoId === song.videoId);
 
   const optimizedSrc = getOptimizedImageUrl(
-    imageUrl ||
-      "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=250&q=75&auto=format&fit=crop",
+    imageUrl || "/favicon.png",
     "md"
   );
 

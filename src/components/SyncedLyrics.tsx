@@ -3,6 +3,7 @@ import { Loader2, Languages, Disc } from "lucide-react";
 import { usePlayerStore, type Song } from "../store/usePlayerStore";
 import { audioEngine } from "../lib/audioEngine";
 import { cn } from "../utils/cn";
+import { useSettingsStore } from "../store/useSettingsStore";
 import {
   fetchValidatedLyrics,
   translateLyricsToEnglish,
@@ -55,10 +56,20 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
   // Active line index in React state (ONLY updated when active index changes to prevent re-renders)
   const [activeIndex, setActiveIndex] = useState<number>(-1);
 
-  // User selected view mode (persisted)
-  const [viewMode, setViewMode] = useState<ViewMode>(() => {
-    return (localStorage.getItem("musick_lyrics_view_mode") as ViewMode) || "both";
-  });
+  const lyricsModeSetting = useSettingsStore((s) => s.lyricsMode);
+  const engTranslationSetting = useSettingsStore((s) => s.engTranslation);
+  const autoScrollSetting = useSettingsStore((s) => s.autoScroll);
+  const setSetting = useSettingsStore((s) => s.setSetting);
+
+  // Sync viewMode with Settings Lyrics Display Mode & English Translation toggle
+  const viewMode: ViewMode =
+    lyricsModeSetting === "English"
+      ? "english"
+      : lyricsModeSetting === "Both"
+        ? "both"
+        : engTranslationSetting
+          ? "both"
+          : "original";
 
   // Targeted store selector (does NOT subscribe to currentTime to avoid 60fps/timeupdate re-renders)
   const isPlaying = usePlayerStore((state) => state.isPlaying);
@@ -74,10 +85,14 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
     syncedLinesRef.current = syncedLines;
   }, [syncedLines]);
 
-  // Save viewMode preference
+  // Save viewMode preference globally in Settings
   const handleSetViewMode = (mode: ViewMode) => {
-    setViewMode(mode);
-    localStorage.setItem("musick_lyrics_view_mode", mode);
+    const mapped =
+      mode === "english" ? "English" : mode === "both" ? "Both" : "Original";
+    setSetting("lyricsMode", mapped);
+    if (mode !== "original") {
+      setSetting("engTranslation", true);
+    }
   };
 
   // Sync calculation against audio.currentTime as single source of truth
@@ -138,28 +153,35 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
             setPlainText(res.plainLyrics);
           }
 
-          // Fetch English Translation asynchronously
-          setTranslating(true);
-          try {
-            const translationRes = await translateLyricsToEnglish(
-              song.videoId,
-              res.syncedLyrics,
-              res.plainLyrics
-            );
+          // Fetch English Translation when enabled or requested
+          const wantsTranslation =
+            engTranslationSetting ||
+            lyricsModeSetting === "English" ||
+            lyricsModeSetting === "Both";
 
-            if (!isMounted) return;
+          if (wantsTranslation) {
+            setTranslating(true);
+            try {
+              const translationRes = await translateLyricsToEnglish(
+                song.videoId,
+                res.syncedLyrics,
+                res.plainLyrics
+              );
 
-            if (res.isSynced && translationRes.syncedTranslated && translationRes.syncedTranslated.length > 0) {
-              setSyncedLines(translationRes.syncedTranslated);
-              syncedLinesRef.current = translationRes.syncedTranslated;
+              if (!isMounted) return;
+
+              if (res.isSynced && translationRes.syncedTranslated && translationRes.syncedTranslated.length > 0) {
+                setSyncedLines(translationRes.syncedTranslated);
+                syncedLinesRef.current = translationRes.syncedTranslated;
+              }
+              if (!res.isSynced && translationRes.plainTranslated) {
+                setPlainTranslation(translationRes.plainTranslated);
+              }
+            } catch {
+              if (isMounted) setTranslationError(true);
+            } finally {
+              if (isMounted) setTranslating(false);
             }
-            if (!res.isSynced && translationRes.plainTranslated) {
-              setPlainTranslation(translationRes.plainTranslated);
-            }
-          } catch {
-            if (isMounted) setTranslationError(true);
-          } finally {
-            if (isMounted) setTranslating(false);
           }
         }
       } catch {
@@ -175,7 +197,7 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
     return () => {
       isMounted = false;
     };
-  }, [song.videoId, song.title, song.artist, song.duration, isCurrentSong]);
+  }, [song.videoId, song.title, song.artist, song.duration, isCurrentSong, engTranslationSetting, lyricsModeSetting]);
 
   // ── 2. ANIMATION FRAME LOOP (ONLY while actively playing) ────────────
   useEffect(() => {
@@ -258,6 +280,7 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
 
   // ── 5. SMOOTH AUTO-SCROLL TO CENTER ACTIVE LYRIC ──────────────────────
   useEffect(() => {
+    if (!autoScrollSetting) return;
     if (!activeLineRef.current || !containerRef.current || !isCurrentSong || !isVisible || activeIndex < 0) return;
 
     const container = containerRef.current;
@@ -273,7 +296,7 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
       top: Math.max(0, targetScrollTop),
       behavior: "smooth",
     });
-  }, [activeIndex, isCurrentSong, isVisible, viewMode]);
+  }, [activeIndex, isCurrentSong, isVisible, viewMode, autoScrollSetting]);
 
   // Seek handler when clicking on a synced line
   const handleLineClick = (time: number) => {

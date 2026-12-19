@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -50,16 +51,16 @@ export const NowPlayingPanel: React.FC<NowPlayingPanelProps> = ({ isOpen, onClos
     toggleRepeat,
   } = usePlayerStore();
 
-  if (!currentSong) return null;
+  if (!currentSong || typeof document === "undefined") return null;
 
-  return (
+  return createPortal(
     <AnimatePresence>
       {isOpen && (
         <>
           {/* Backdrop */}
           <motion.div
             key="backdrop"
-            className="fixed inset-0 z-[100]"
+            className="fixed inset-0 z-[220]"
             style={{ background: "rgba(0,0,0,0.75)", backdropFilter: "blur(14px)" }}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -70,7 +71,7 @@ export const NowPlayingPanel: React.FC<NowPlayingPanelProps> = ({ isOpen, onClos
           {/* Panel */}
           <motion.div
             key="panel"
-            className="fixed inset-x-4 bottom-4 md:inset-auto md:right-6 md:bottom-28 md:w-[390px] z-[101] rounded-3xl overflow-hidden"
+            className="fixed inset-x-3 bottom-3 md:inset-auto md:right-6 md:bottom-28 md:w-[390px] z-[225] rounded-3xl max-h-[88dvh] overflow-y-auto overscroll-contain"
             style={{
               background: "rgba(12,12,14,0.96)",
               border: "1px solid rgba(255,255,255,0.10)",
@@ -342,6 +343,7 @@ export const NowPlayingPanel: React.FC<NowPlayingPanelProps> = ({ isOpen, onClos
           </motion.div>
         </>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 };

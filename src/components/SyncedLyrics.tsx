@@ -71,6 +71,13 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
           ? "both"
           : "original";
 
+  // Manual timing offset (seconds) in case a track stream leads/lags LRCLIB LRC timing
+  const [syncOffset, setSyncOffset] = useState<number>(0);
+  const syncOffsetRef = useRef<number>(0);
+  useEffect(() => {
+    syncOffsetRef.current = syncOffset;
+  }, [syncOffset]);
+
   // Targeted store selector (does NOT subscribe to currentTime to avoid 60fps/timeupdate re-renders)
   const isPlaying = usePlayerStore((state) => state.isPlaying);
 
@@ -79,6 +86,10 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
   const activeIndexRef = useRef<number>(-1);
   const syncedLinesRef = useRef<SyncedLyricLine[]>([]);
   const rafIdRef = useRef<number | null>(null);
+  const isCurrentSongRef = useRef<boolean>(isCurrentSong);
+  useEffect(() => {
+    isCurrentSongRef.current = isCurrentSong;
+  }, [isCurrentSong]);
 
   // Keep syncedLinesRef in sync with state
   useEffect(() => {
@@ -95,9 +106,9 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
     }
   };
 
-  // Sync calculation against audio.currentTime as single source of truth
+  // Sync calculation against audioEngine + store fallback as source of truth
   const checkAndSyncLyrics = useCallback((timeOverride?: number) => {
-    if (!isCurrentSong || syncedLinesRef.current.length === 0) {
+    if (!isCurrentSongRef.current || syncedLinesRef.current.length === 0) {
       if (activeIndexRef.current !== -1) {
         activeIndexRef.current = -1;
         setActiveIndex(-1);
@@ -105,14 +116,18 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
       return;
     }
 
-    const currentTime = typeof timeOverride === "number" ? timeOverride : audioEngine.getCurrentTime();
+    const baseTime =
+      typeof timeOverride === "number"
+        ? timeOverride
+        : audioEngine.getCurrentTime() || usePlayerStore.getState().currentTime || 0;
+    const currentTime = Math.max(0, baseTime + syncOffsetRef.current);
     const nextIndex = findActiveLyricIndex(currentTime, syncedLinesRef.current);
 
     if (nextIndex !== activeIndexRef.current) {
       activeIndexRef.current = nextIndex;
       setActiveIndex(nextIndex);
     }
-  }, [isCurrentSong]);
+  }, []);
 
   // ── 1. FETCH LYRICS & TRANSLATION ────────────────────────────────────
   useEffect(() => {
@@ -124,6 +139,8 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
     syncedLinesRef.current = [];
     setPlainText("");
     setPlainTranslation("");
+    setSyncOffset(0);
+    syncOffsetRef.current = 0;
     setLoading(true);
     setTranslating(false);
     setTranslationError(false);
@@ -142,9 +159,8 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
           if (res.isSynced && res.syncedLyrics.length > 0) {
             setSyncedLines(res.syncedLyrics);
             syncedLinesRef.current = res.syncedLyrics;
-            // Immediate initial sync for current song
-            if (isCurrentSong) {
-              const curTime = audioEngine.getCurrentTime();
+            if (isCurrentSongRef.current) {
+              const curTime = audioEngine.getCurrentTime() || usePlayerStore.getState().currentTime || 0;
               const idx = findActiveLyricIndex(curTime, res.syncedLyrics);
               activeIndexRef.current = idx;
               setActiveIndex(idx);
@@ -197,11 +213,11 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
     return () => {
       isMounted = false;
     };
-  }, [song.videoId, song.title, song.artist, song.duration, isCurrentSong, engTranslationSetting, lyricsModeSetting]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [song.videoId, song.title, song.artist, engTranslationSetting, lyricsModeSetting]);
 
-  // ── 2. ANIMATION FRAME LOOP (ONLY while actively playing) ────────────
+  // ── 2. REALTIME SYNC LOOP (RAF + 120ms timer fallback) ───────────────
   useEffect(() => {
-    // If not current song, paused, or no synced lines, stop loop
     if (!isCurrentSong || !isPlaying || syncedLines.length === 0) {
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current);
@@ -212,8 +228,6 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
     }
 
     let isSubscribed = true;
-
-    // Resync immediately on play/resume
     checkAndSyncLyrics();
 
     const tick = () => {
@@ -223,15 +237,19 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
     };
 
     rafIdRef.current = requestAnimationFrame(tick);
+    const intervalId = window.setInterval(() => {
+      if (isSubscribed) checkAndSyncLyrics();
+    }, 120);
 
     return () => {
       isSubscribed = false;
+      window.clearInterval(intervalId);
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
       }
     };
-  }, [isPlaying, isCurrentSong, syncedLines, checkAndSyncLyrics]);
+  }, [isPlaying, isCurrentSong, syncedLines, syncOffset, checkAndSyncLyrics]);
 
   // ── 3. INSTANT RESYNC ON NATIVE AUDIO EVENTS ─────────────────────────
   useEffect(() => {
@@ -244,18 +262,19 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
     const unsubSeeked = audioEngine.on("seeked", handleEvent);
     const unsubSeeking = audioEngine.on("seeking", handleEvent);
     const unsubPlay = audioEngine.on("play", handleEvent);
+    const unsubPlaying = audioEngine.on("playing", handleEvent);
     const unsubPause = audioEngine.on("pause", handleEvent);
     const unsubTimeUpdate = audioEngine.on("timeupdate", handleEvent);
     const unsubEnded = audioEngine.on("ended", handleEvent);
     const unsubRateChange = audioEngine.on("ratechange", handleEvent);
 
-    // Initial check
     checkAndSyncLyrics();
 
     return () => {
       unsubSeeked();
       unsubSeeking();
       unsubPlay();
+      unsubPlaying();
       unsubPause();
       unsubTimeUpdate();
       unsubEnded();
@@ -272,11 +291,11 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
       ([entry]) => {
         setIsVisible(entry.isIntersecting);
       },
-      { threshold: 0.1 }
+      { threshold: 0.05 }
     );
     observer.observe(containerRef.current);
     return () => observer.disconnect();
-  }, []);
+  }, [lyricsState?.isSynced]);
 
   // ── 5. SMOOTH AUTO-SCROLL TO CENTER ACTIVE LYRIC ──────────────────────
   useEffect(() => {
@@ -301,9 +320,10 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
   // Seek handler when clicking on a synced line
   const handleLineClick = (time: number) => {
     if (!isCurrentSong) return;
-    audioEngine.seek(time);
-    usePlayerStore.getState().setCurrentTime(time);
-    checkAndSyncLyrics(time);
+    const seekTarget = Math.max(0, time - syncOffsetRef.current);
+    audioEngine.seek(seekTarget);
+    usePlayerStore.getState().setCurrentTime(seekTarget);
+    checkAndSyncLyrics(seekTarget);
   };
 
   // ── LOADING STATE ────────────────────────────────────────────────────
@@ -348,20 +368,62 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
   // ── SUCCESS STATE: RENDER LYRICS & TRANSLATION ───────────────────────
   return (
     <div
-      className="p-6 md:p-8 rounded-3xl max-w-3xl w-full mt-8"
-      style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.05)" }}
+      className="p-5 sm:p-6 md:p-8 rounded-[32px] max-w-3xl w-full mt-2 backdrop-blur-2xl"
+      style={{
+        background: "linear-gradient(160deg, rgba(255,255,255,0.05) 0%, rgba(255,255,255,0.02) 100%)",
+        border: "1px solid rgba(255,255,255,0.08)",
+        boxShadow: "inset 0 1px 0 rgba(255,255,255,0.07), 0 18px 48px rgba(0,0,0,0.35)",
+      }}
     >
-      {/* Header with View Mode Switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-white/5">
-        <div className="flex items-center gap-2">
+      {/* Header with Live Sync Status + View Mode Switcher */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5 pb-4 border-b border-white/[0.06]">
+        <div className="flex items-center flex-wrap gap-2">
           <h2 className="text-xl font-bold text-white font-outfit">Lyrics</h2>
+          {lyricsState.isSynced && (
+            <span
+              className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
+              style={{
+                background: isCurrentSong ? "rgba(var(--accent-rgb), 0.15)" : "rgba(255,255,255,0.06)",
+                color: isCurrentSong ? "var(--accent)" : "rgba(255,255,255,0.5)",
+              }}
+            >
+              <span
+                className={cn("w-1.5 h-1.5 rounded-full", isCurrentSong && isPlaying && "animate-pulse")}
+                style={{ background: isCurrentSong ? "var(--accent)" : "rgba(255,255,255,0.4)" }}
+              />
+              {isCurrentSong ? "Live Sync" : "Synced"}
+            </span>
+          )}
+          {lyricsState.isSynced && isCurrentSong && (
+            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.08] text-[11px] text-white/70">
+              <button
+                type="button"
+                onClick={() => setSyncOffset((o) => Math.round((o - 0.5) * 10) / 10)}
+                title="Delay lyrics 0.5s"
+                className="px-1 hover:text-white cursor-pointer"
+              >
+                -0.5s
+              </button>
+              <span className="tabular-nums text-white/90 font-medium">
+                {syncOffset === 0 ? "0s" : `${syncOffset > 0 ? "+" : ""}${syncOffset}s`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSyncOffset((o) => Math.round((o + 0.5) * 10) / 10)}
+                title="Advance lyrics 0.5s"
+                className="px-1 hover:text-white cursor-pointer"
+              >
+                +0.5s
+              </button>
+            </div>
+          )}
           {translating && (
-            <span className="flex items-center gap-1 text-xs text-accent/70 font-medium ml-2">
+            <span className="flex items-center gap-1 text-xs text-accent/70 font-medium">
               <Loader2 className="w-3 h-3 animate-spin" /> Translating...
             </span>
           )}
           {translationError && (
-            <span className="text-xs text-amber-400/60 font-medium ml-2">
+            <span className="text-xs text-amber-400/60 font-medium">
               Translation unavailable
             </span>
           )}
@@ -369,16 +431,16 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
 
         {/* Mode Selector Toggle */}
         <div
-          className="flex items-center p-1 rounded-2xl self-start sm:self-auto"
-          style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.06)" }}
+          className="flex items-center p-1 rounded-full self-start sm:self-auto"
+          style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.08)" }}
         >
           <button
             onClick={() => handleSetViewMode("original")}
             className={cn(
-              "px-3 py-1.5 rounded-xl text-xs font-semibold transition-all",
+              "px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer",
               viewMode === "original"
                 ? "bg-white/15 text-white shadow-sm"
-                : "text-white/40 hover:text-white/70"
+                : "text-white/50 hover:text-white/80"
             )}
           >
             Original
@@ -386,10 +448,10 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
           <button
             onClick={() => handleSetViewMode("english")}
             className={cn(
-              "px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5",
+              "px-3 py-1.5 rounded-full text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer",
               viewMode === "english"
                 ? "bg-white/15 text-white shadow-sm"
-                : "text-white/40 hover:text-white/70"
+                : "text-white/50 hover:text-white/80"
             )}
           >
             <Languages className="w-3.5 h-3.5" />
@@ -398,10 +460,10 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
           <button
             onClick={() => handleSetViewMode("both")}
             className={cn(
-              "px-3 py-1.5 rounded-xl text-xs font-semibold transition-all",
+              "px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer",
               viewMode === "both"
                 ? "bg-white/15 text-white shadow-sm"
-                : "text-white/40 hover:text-white/70"
+                : "text-white/50 hover:text-white/80"
             )}
           >
             Both
@@ -459,8 +521,10 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
                 ref={isActive ? activeLineRef : null}
                 onClick={() => handleLineClick(line.time)}
                 className={cn(
-                  "flex flex-col transition-all duration-300 py-1 leading-snug cursor-pointer select-none",
-                  isActive ? "scale-[1.02] origin-left" : "hover:opacity-80"
+                  "flex flex-col transition-all duration-300 leading-snug cursor-pointer select-none rounded-2xl",
+                  isActive
+                    ? "bg-white/[0.07] px-3.5 py-2.5 -mx-2 border-l-2 border-[var(--accent)] shadow-[0_8px_24px_rgba(0,0,0,0.25)]"
+                    : "py-1 hover:opacity-80"
                 )}
               >
                 {/* Original Line */}

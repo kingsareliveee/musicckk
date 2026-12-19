@@ -1,4 +1,4 @@
-import React, { useState, useEffect, lazy, Suspense } from "react";
+import React, { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { createPortal } from "react-dom";
 import { useParams, useNavigate } from "react-router-dom";
 import {
@@ -71,6 +71,20 @@ export const SongDetail: React.FC = () => {
     setLyricsVisible(autoLyrics);
   }, [autoLyrics, videoId]);
 
+  // Auto-follow player transitions (Next, Previous, Autoplay) while viewing SongDetail
+  const prevPlayerSongIdRef = useRef<string | undefined>(currentSong?.videoId);
+  useEffect(() => {
+    const prevId = prevPlayerSongIdRef.current;
+    const nextId = currentSong?.videoId;
+    prevPlayerSongIdRef.current = nextId;
+
+    // Only auto-switch route if the user was viewing the song that just finished/skipped,
+    // or if user pressed Play Next / Previous while watching this song's lyrics.
+    if (nextId && videoId && prevId === videoId && nextId !== videoId) {
+      navigate(`/song/${nextId}`, { replace: true });
+    }
+  }, [currentSong?.videoId, videoId, navigate]);
+
   // Load song details
   useEffect(() => {
     if (!videoId) return;
@@ -81,11 +95,13 @@ export const SongDetail: React.FC = () => {
       setSong(fallbackSong);
     }
 
+    let cancelled = false;
     const fetchSongDetails = async () => {
-      setLoading(true);
+      if (!fallbackSong) setLoading(true);
       setError("");
       try {
         const data = await getSongById(videoId);
+        if (cancelled) return;
         if (data) {
           setSong(data);
         } else if (fallbackSong) {
@@ -94,18 +110,23 @@ export const SongDetail: React.FC = () => {
           setError("Failed to load song details.");
         }
       } catch {
+        if (cancelled) return;
         if (fallbackSong) {
           setSong(fallbackSong);
         } else {
           setError("Failed to load song details.");
         }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     fetchSongDetails();
-  }, [videoId, currentSong]);
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoId]);
 
   // Extract dominant color from artwork
   useEffect(() => {
@@ -152,6 +173,7 @@ export const SongDetail: React.FC = () => {
       if (idx !== -1) {
         setQueue(relatedSongs.slice(idx + 1));
       }
+      navigate(`/song/${targetSong.videoId}`, { replace: true });
     }
   };
 

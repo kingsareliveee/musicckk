@@ -33,9 +33,9 @@ const inFlightLyricsRequests = new Map<string, Promise<LyricsResult>>();
 
 function getLyricsCacheKey(song: { videoId?: string; title: string; artist: string }): string {
   if (song.videoId && song.videoId.trim()) {
-    return `musick_lrc_${song.videoId.trim()}`;
+    return `musick_lrc_v2_${song.videoId.trim()}`;
   }
-  return `musick_lrc_${normalizeString(song.title)}_${normalizeString(song.artist)}`;
+  return `musick_lrc_v2_${normalizeString(song.title)}_${normalizeString(song.artist)}`;
 }
 
 /**
@@ -54,7 +54,7 @@ function extractArtists(artistStr: string): { full: string; primary: string } {
 }
 
 /**
- * Clean title for search.
+ * Clean title/artist for comparison without discarding text after separators like `|`.
  */
 function normalizeString(str: string): string {
   return str
@@ -63,35 +63,45 @@ function normalizeString(str: string): string {
     .replace(/\s*\[official.*?\]\s*/gi, " ")
     .replace(/\s*\([^)]*lyric[^)]*\)\s*/gi, " ")
     .replace(/\s*\[[^\]]*lyric[^\]]*\]\s*/gi, " ")
-    .replace(/\s*\(feat.*?\)\s*/gi, " ")
-    .replace(/\s*\[feat.*?\]\s*/gi, " ")
-    .replace(/\s*\|.*/, "")
-    .replace(/[^\w\s]/gi, "")
+    .replace(/\s*\((?:feat|ft|from)\b[^)]*\)\s*/gi, " ")
+    .replace(/\s*\[(?:feat|ft|from)\b[^\]]*\]\s*/gi, " ")
+    .replace(/\b(?:music video|official audio|official video|full video|latest punjabi songs \d{4})\b/gi, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
 /**
- * Calculate token overlap score between two strings.
+ * Calculate token overlap + containment score between query and candidate.
+ * Containment ensures credits like "Karan Aujla | Ikky - Boyfriend" still match "Boyfriend"
+ * and "Karan Aujla, IKKY, ..." still matches "Karan Aujla".
  */
-function calculateSimilarity(str1: string, str2: string): number {
-  const norm1 = normalizeString(str1);
-  const norm2 = normalizeString(str2);
-  if (norm1 === norm2) return 1.0;
-  if (!norm1 || !norm2) return 0;
+function calculateSimilarity(queryStr: string, candidateStr: string): number {
+  const normQ = normalizeString(queryStr);
+  const normC = normalizeString(candidateStr);
+  if (!normQ || !normC) return 0;
+  if (normQ === normC) return 1.0;
 
-  const tokens1 = new Set(norm1.split(" ").filter((t) => t.length > 1));
-  const tokens2 = new Set(norm2.split(" ").filter((t) => t.length > 1));
+  const qTokens = normQ.split(" ").filter((t) => t.length > 0);
+  const cTokens = normC.split(" ").filter((t) => t.length > 0);
+  if (qTokens.length === 0 || cTokens.length === 0) return 0;
 
-  if (tokens1.size === 0 || tokens2.size === 0) return 0;
+  const qSet = new Set(qTokens);
+  const cSet = new Set(cTokens);
 
   let intersection = 0;
-  tokens1.forEach((t) => {
-    if (tokens2.has(t)) intersection++;
+  qSet.forEach((t) => {
+    if (cSet.has(t)) intersection++;
   });
 
-  const union = new Set([...tokens1, ...tokens2]).size;
-  return intersection / union;
+  const union = new Set([...qSet, ...cSet]).size;
+  const jaccard = intersection / union;
+  const queryCoverage = intersection / qSet.size;
+  const candCoverage = intersection / cSet.size;
+
+  // Give high weight if either string fully covers the other's tokens
+  const containmentBoost = Math.max(queryCoverage, candCoverage) * 0.85;
+  return Math.max(jaccard, containmentBoost);
 }
 
 /**
@@ -270,9 +280,8 @@ export async function fetchValidatedLyrics(song: {
     const cleanTitle = song.title
       .replace(/\s*\(official.*?\)\s*/gi, "")
       .replace(/\s*\[official.*?\]\s*/gi, "")
-      .replace(/\s*\(feat.*?\)\s*/gi, "")
-      .replace(/\s*\[feat.*?\]\s*/gi, "")
-      .replace(/\s*\|.*/, "")
+      .replace(/\s*\((?:feat|ft|from)\b[^)]*\)\s*/gi, "")
+      .replace(/\s*\[(?:feat|ft|from)\b[^\]]*\]\s*/gi, "")
       .trim();
 
     const { full: cleanArtist, primary: primaryArtist } = extractArtists(song.artist);
@@ -281,49 +290,74 @@ export async function fetchValidatedLyrics(song: {
     try {
       let candidate: any = null;
 
-      // Step 1: Direct exact match query with full artist name
+      // Step 1: Direct exact match query with full artist name (only accept if synced or duration fits)
       const directUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(cleanArtist)}`;
-      candidate = await fetchLrcCandidate(directUrl);
-
-      // Step 1b: If not found and multi-artist exists, try primary artist
-      if (!candidate && primaryArtist && primaryArtist !== cleanArtist) {
-        const primaryUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(primaryArtist)}`;
-        candidate = await fetchLrcCandidate(primaryUrl);
+      const directFull = await fetchLrcCandidate(directUrl);
+      if (directFull?.syncedLyrics) {
+        candidate = directFull;
       }
 
-      // Step 2: Search with title + artist
+      // Step 1b: Try primary artist exact match if synced lyrics weren't found yet
+      if (!candidate && primaryArtist && primaryArtist !== cleanArtist) {
+        const primaryUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(primaryArtist)}`;
+        const directPrimary = await fetchLrcCandidate(primaryUrl);
+        if (directPrimary?.syncedLyrics) {
+          candidate = directPrimary;
+        } else if (!directFull && directPrimary) {
+          candidate = directPrimary;
+        }
+      }
+
+      // Step 2: Search LRCLIB with title + artist (handles credits & pipe-formatted titles like "Artist | Ft - Song")
       if (!candidate) {
-        const searchUrl = `https://lrclib.net/api/search?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(cleanArtist)}`;
-        let searchResults = await fetchLrcCandidate(searchUrl);
+        const [searchFull, searchPrimary, searchGeneral] = await Promise.all([
+          fetchLrcCandidate(
+            `https://lrclib.net/api/search?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(primaryArtist)}`
+          ),
+          fetchLrcCandidate(
+            `https://lrclib.net/api/search?q=${encodeURIComponent(cleanTitle + " " + primaryArtist)}`
+          ),
+          cleanTitle !== normalizeString(song.title)
+            ? fetchLrcCandidate(
+                `https://lrclib.net/api/search?q=${encodeURIComponent(normalizeString(song.title) + " " + primaryArtist)}`
+              )
+            : Promise.resolve(null),
+        ]);
 
-        // Step 2b: Search with primary artist if no results
-        if ((!searchResults || !searchResults.length) && primaryArtist !== cleanArtist) {
-          const primarySearchUrl = `https://lrclib.net/api/search?track_name=${encodeURIComponent(cleanTitle)}&artist_name=${encodeURIComponent(primaryArtist)}`;
-          searchResults = await fetchLrcCandidate(primarySearchUrl);
+        const combined = [
+          ...(Array.isArray(searchFull) ? searchFull : []),
+          ...(Array.isArray(searchPrimary) ? searchPrimary : []),
+          ...(Array.isArray(searchGeneral) ? searchGeneral : []),
+        ];
+
+        const dedupedById = new Map<number | string, any>();
+        for (const item of combined) {
+          const key = item?.id || `${item?.trackName}::${item?.artistName}`;
+          if (!dedupedById.has(key)) dedupedById.set(key, item);
         }
 
-        // Step 2c: General query search fallback
-        if (!searchResults || !searchResults.length) {
-          const generalSearchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(cleanTitle + " " + primaryArtist)}`;
-          searchResults = await fetchLrcCandidate(generalSearchUrl);
-        }
+        const searchResults = Array.from(dedupedById.values());
 
-        if (Array.isArray(searchResults) && searchResults.length > 0) {
+        if (searchResults.length > 0) {
           const scored = searchResults.map((item: any) => {
+            const combinedMeta = `${item.trackName || ""} ${item.artistName || ""}`;
             const titleSim = calculateSimilarity(cleanTitle, item.trackName || "");
             const artistSimFull = calculateSimilarity(cleanArtist, item.artistName || "");
-            const artistSimPrimary = calculateSimilarity(primaryArtist, item.artistName || "");
+            const artistSimPrimary = calculateSimilarity(primaryArtist, combinedMeta);
             const artistSim = Math.max(artistSimFull, artistSimPrimary);
 
             let score = titleSim * 0.5 + artistSim * 0.5;
 
             if (expectedDurationSec && item.duration) {
               const diff = Math.abs(expectedDurationSec - item.duration);
-              if (diff <= 5) score += 0.3;
-              else if (diff > 20) score -= 0.4;
+              if (diff <= 5) score += 0.35;
+              else if (diff <= 10) score += 0.15;
+              else if (diff > 25) score -= 0.45;
             }
 
-            if (item.syncedLyrics) score += 0.1;
+            if (item.syncedLyrics && item.syncedLyrics.trim().length > 0) {
+              score += 0.3;
+            }
 
             return { item, score, titleSim, artistSim };
           });
@@ -331,10 +365,14 @@ export async function fetchValidatedLyrics(song: {
           scored.sort((a, b) => b.score - a.score);
           const top = scored[0];
 
-          if (top && top.score >= 0.45 && top.titleSim >= 0.25 && top.artistSim >= 0.25) {
+          if (top && top.score >= 0.45 && top.titleSim >= 0.3 && top.artistSim >= 0.3) {
             candidate = top.item;
           }
         }
+      }
+
+      if (!candidate && directFull) {
+        candidate = directFull;
       }
 
       let finalResult: LyricsResult;

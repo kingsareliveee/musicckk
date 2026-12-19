@@ -1,4 +1,5 @@
 import type { Song } from "../store/usePlayerStore";
+import { addStoredHiddenTrack } from "../utils/storage";
 
 export interface DislikedSongEntry {
   videoId: string;
@@ -65,9 +66,12 @@ export async function markSongNotInterested(
 
   const updated = [entry, ...existing].slice(0, 200);
   try {
+    addStoredHiddenTrack(entry.artist, entry.title);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
     window.dispatchEvent(new Event(DISLIKED_CHANGED_EVENT));
-  } catch {}
+  } catch {
+    /* ignore */
+  }
 
   return updated;
 }

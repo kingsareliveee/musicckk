@@ -42,6 +42,7 @@ import {
   type SeedArtist,
 } from "../services/musicEngine";
 import { getOptimizedImageUrl } from "../utils/imageOptimizer";
+import { getStoredSpotifyPlaylists } from "../utils/storage";
 
 const CreatePlaylistModal = lazy(() =>
   import("../components/CreatePlaylistModal").then((m) => ({
@@ -236,6 +237,10 @@ export const Home: React.FC = () => {
   );
 
   const artistAlbums = homeEngineData?.albums || [];
+  const spotifyPlaylistsPreview = useMemo(
+    () => getStoredSpotifyPlaylists().slice(0, 2),
+    []
+  );
 
   // Mood Soundtracks
   const { data: moodSongs = [], isLoading: moodLoading } = useQuery<Song[]>({
@@ -821,6 +826,55 @@ export const Home: React.FC = () => {
           </div>
         )}
       </section>
+
+      {/* ── Spotify Playlists Preview Section ─────────── */}
+      {spotifyPlaylistsPreview.length > 0 && (
+        <section>
+          <SectionHeader
+            icon={<Disc className="w-4 h-4" />}
+            title="Spotify Playlists"
+            rightSlot={
+              <button
+                type="button"
+                onClick={() => navigate("/spotify-playlists")}
+                className="text-xs font-semibold text-white/65 hover:text-white transition-colors cursor-pointer"
+              >
+                Import &amp; Manage →
+              </button>
+            }
+          />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {spotifyPlaylistsPreview.map((pl) => (
+              <div
+                key={pl.id}
+                className="rounded-[24px] p-3.5 bg-white/[0.04] border border-white/[0.07]"
+              >
+                <div className="flex items-center justify-between gap-2 mb-2.5 px-1">
+                  <span className="text-sm font-semibold text-white truncate">
+                    {pl.title}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => navigate("/spotify-playlists")}
+                    className="text-[11px] font-semibold text-[#1DB954] hover:underline shrink-0 cursor-pointer"
+                  >
+                    Open All
+                  </button>
+                </div>
+                <iframe
+                  title={pl.title}
+                  src={`https://open.spotify.com/embed/playlist/${encodeURIComponent(pl.id)}?utm_source=generator&theme=0`}
+                  width="100%"
+                  height="152"
+                  allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                  loading="lazy"
+                  className="rounded-2xl border-0 bg-[#181818]"
+                />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* ── Mood Pills ────────────────────────────────── */}
       <section>

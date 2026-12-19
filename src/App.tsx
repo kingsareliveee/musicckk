@@ -12,6 +12,10 @@ import { getLocalProfile, PROFILE_CHANGED_EVENT } from "./lib/localProfile";
 import { getLocalSeedArtists } from "./services/musicEngine";
 import { useAuth } from "./hooks/useAuth";
 import { useSettingsStore } from "./store/useSettingsStore";
+import { pruneExpiredApiCache } from "./utils/storage";
+
+// Prune expired 24-hour API cache entries cleanly on boot
+pruneExpiredApiCache();
 
 // Route-level code splitting
 const Home = lazy(() => import("./pages/Home").then((m) => ({ default: m.Home })));
@@ -22,6 +26,9 @@ const PlaylistDetail = lazy(() => import("./pages/PlaylistDetail").then((m) => (
 const SongDetail = lazy(() => import("./pages/SongDetail").then((m) => ({ default: m.SongDetail })));
 const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
 const Onboarding = lazy(() => import("./pages/Onboarding").then((m) => ({ default: m.Onboarding })));
+const SpotifyPlaylists = lazy(() =>
+  import("./pages/SpotifyPlaylists").then((m) => ({ default: m.SpotifyPlaylists }))
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -165,6 +172,14 @@ function AppInner() {
             element={
               <Suspense fallback={<PageSkeleton />}>
                 <Settings />
+              </Suspense>
+            }
+          />
+          <Route
+            path="spotify-playlists"
+            element={
+              <Suspense fallback={<PageSkeleton />}>
+                <SpotifyPlaylists />
               </Suspense>
             }
           />

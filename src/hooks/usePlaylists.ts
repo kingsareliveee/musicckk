@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useLibraryStore, type Playlist } from "../store/useLibraryStore";
 import type { Song } from "../store/usePlayerStore";
 import { logUserEvent } from "../services/musicEngine";
+import { setStoredCustomPlaylists } from "../utils/storage";
 import {
   generatePlaylistShareCode,
   resolvePlaylistFromShareCode,
@@ -28,7 +29,17 @@ function loadPlaylistsFromStorage(): Playlist[] {
 function savePlaylistsToStorage(playlists: Playlist[]): void {
   try {
     localStorage.setItem(PLAYLISTS_STORAGE_KEY, JSON.stringify(playlists));
-  } catch {}
+    setStoredCustomPlaylists(
+      playlists.map((p) => ({
+        id: p.id,
+        title: p.name,
+        tracks: p.songs || [],
+        createdAt: p.created_at ? new Date(p.created_at).getTime() : Date.now(),
+      }))
+    );
+  } catch {
+    /* ignore */
+  }
 }
 
 export const usePlaylists = () => {

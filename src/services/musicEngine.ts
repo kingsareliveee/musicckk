@@ -12,6 +12,13 @@ import {
   makeTrackKey,
 } from "../utils/trackNormalization";
 import { ARTIST_PROFILES, getProfileForArtist } from "../utils/smartRecommendations";
+import { searchDeezerArtist } from "../utils/deezerJsonp";
+import {
+  appendStoredEvent,
+  getStoredHiddenTracks,
+  getStoredSeedArtists,
+  setStoredSeedArtists,
+} from "../utils/storage";
 import { useSettingsStore } from "../store/useSettingsStore";
 
 export type UserEventType =
@@ -54,6 +61,13 @@ export function logUserEvent(
   const weight = EVENT_WEIGHTS[eventType];
 
   try {
+    appendStoredEvent({
+      trackKey,
+      trackName,
+      artistName,
+      eventType,
+      weight,
+    });
     const raw = localStorage.getItem(LOCAL_EVENTS_KEY);
     const list = raw ? JSON.parse(raw) : [];
     list.unshift({
@@ -64,12 +78,21 @@ export function logUserEvent(
       weight,
       created_at: new Date().toISOString(),
     });
-    localStorage.setItem(LOCAL_EVENTS_KEY, JSON.stringify(list.slice(0, 200)));
-  } catch {}
+    localStorage.setItem(LOCAL_EVENTS_KEY, JSON.stringify(list.slice(0, 500)));
+  } catch {
+    /* ignore */
+  }
 }
 
 export function getLocalSeedArtists(): SeedArtist[] {
   try {
+    const modern = getStoredSeedArtists();
+    if (modern.length > 0) {
+      return modern.map((a) => ({
+        artist_name: a.name,
+        artist_image: a.image,
+      }));
+    }
     const raw = localStorage.getItem(LOCAL_SEEDS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
@@ -83,7 +106,9 @@ export function getLocalSeedArtists(): SeedArtist[] {
         .filter(Boolean)
         .map((artist_name) => ({ artist_name, artist_image: "" }));
     }
-  } catch {}
+  } catch {
+    /* ignore */
+  }
   return [];
 }
 
@@ -93,6 +118,14 @@ export async function fetchUserSeedArtists(): Promise<SeedArtist[]> {
 
 export async function saveUserSeedArtists(artists: SeedArtist[]): Promise<void> {
   try {
+    const now = Date.now();
+    setStoredSeedArtists(
+      artists.map((a) => ({
+        name: a.artist_name,
+        image: a.artist_image,
+        selectedAt: now,
+      }))
+    );
     localStorage.setItem(LOCAL_SEEDS_KEY, JSON.stringify(artists));
     localStorage.setItem(
       "musick-pref-artists",
@@ -102,13 +135,16 @@ export async function saveUserSeedArtists(artists: SeedArtist[]): Promise<void> 
     artists.forEach((a) => {
       logUserEvent("seed_selected", "Artist Seed", a.artist_name);
     });
-  } catch {}
+  } catch {
+    /* ignore */
+  }
 }
 
 export function getHiddenTrackKeys(): string[] {
-  const keys = new Set<string>(
-    getDislikedSongs().map((d) => makeTrackKey(d.artist, d.title))
-  );
+  const keys = new Set<string>([
+    ...getStoredHiddenTracks(),
+    ...getDislikedSongs().map((d) => makeTrackKey(d.artist, d.title)),
+  ]);
   try {
     const raw = localStorage.getItem(LOCAL_EVENTS_KEY);
     if (raw) {
@@ -121,7 +157,9 @@ export function getHiddenTrackKeys(): string[] {
         }
       }
     }
-  } catch {}
+  } catch {
+    /* ignore */
+  }
   return Array.from(keys);
 }
 
@@ -269,6 +307,20 @@ async function fetchWikipediaArtistImage(artistName: string): Promise<string> {
 async function resolveSingleArtistImage(artistName: string): Promise<string> {
   const cached = loadArtistImageCache()[artistName.toLowerCase()];
   if (isUsableArtistImage(cached)) return cached;
+
+  // 1. Try Deezer JSONP first (cleanest high-res circular artist photos)
+  try {
+    const dz = await searchDeezerArtist(artistName, 3);
+    const qLower = artistName.trim().toLowerCase();
+    const exactDz = dz.find((a) => a.name.trim().toLowerCase() === qLower) || dz[0];
+    const dzImg = exactDz?.picture_medium || exactDz?.picture_big || exactDz?.picture || "";
+    if (isUsableArtistImage(dzImg)) {
+      saveArtistImageCache(artistName, dzImg);
+      return dzImg;
+    }
+  } catch {
+    /* fallback to JioSaavn */
+  }
 
   try {
     const found = await jioSearchArtists(artistName, 5);

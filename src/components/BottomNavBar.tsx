@@ -8,6 +8,7 @@ import {
   Sparkles,
   SlidersHorizontal,
   Download,
+  Disc,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { cn } from "../utils/cn";
@@ -152,6 +153,18 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
             >
               <Sparkles className="w-4 h-4" style={{ color: "var(--accent)" }} />
               Change Animated Profile Picture
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setProfileSheetOpen(false);
+                navigate("/spotify-playlists");
+              }}
+              className="w-full flex items-center gap-3 px-4 py-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-sm font-medium text-white cursor-pointer transition-colors"
+            >
+              <Disc className="w-4 h-4 text-[#1DB954]" />
+              Spotify Playlists
             </button>
 
             <button

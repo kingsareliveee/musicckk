@@ -9,6 +9,7 @@ import {
   Settings,
   SlidersHorizontal,
   Download,
+  Disc,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { cn } from "../utils/cn";
@@ -73,6 +74,11 @@ export const Sidebar: React.FC = () => {
           to="/library"
           icon={<Library className="w-[18px] h-[18px]" />}
           label="Your Library"
+        />
+        <NavItem
+          to="/spotify-playlists"
+          icon={<Disc className="w-[18px] h-[18px]" />}
+          label="Spotify Playlists"
         />
         <NavItem
           to="/onboarding"

@@ -89,11 +89,11 @@ export const BottomPlayer: React.FC = () => {
         initial={{ y: 20, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
         transition={{ type: "spring", stiffness: 300, damping: 30 }}
-        className="relative overflow-hidden rounded-2xl glass-player"
+        className="relative overflow-hidden rounded-[26px] glass-player"
         style={{
-          border: "1px solid rgba(255,255,255,0.11)",
+          border: "1px solid rgba(255,255,255,0.12)",
           boxShadow:
-            "inset 0 1px 0 rgba(255,255,255,0.09), 0 -4px 40px rgba(0,0,0,0.6), 0 12px 36px rgba(0,0,0,0.55), 0 0 80px rgba(var(--ambient-r),var(--ambient-g),var(--ambient-b),0.12)",
+            "inset 0 1px 0 rgba(255,255,255,0.09), 0 10px 36px rgba(0,0,0,0.55), 0 0 60px rgba(var(--ambient-r),var(--ambient-g),var(--ambient-b),0.10)",
         }}
       >
         {/* Ambient glow under player */}

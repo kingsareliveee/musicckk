@@ -338,178 +338,201 @@ export const SongDetail: React.FC = () => {
           document.body
         )}
 
-      {/* ── Spotify style Blurred Cover Backdrop ───────────────────── */}
-      <div className="absolute top-0 left-0 right-0 h-[600px] overflow-hidden pointer-events-none z-0 rounded-b-[40px]">
+      {/* ── Seamless Ambient Radial Aura (zero boxy edges) ───────────── */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 md:left-[280px] z-0 overflow-hidden"
+      >
         <img
           src={song.thumbnail}
-          alt={song.title}
-          className="w-full h-full object-cover scale-150 blur-[80px] opacity-45"
+          alt=""
+          className="w-full h-[70vh] object-cover scale-125 blur-[90px] opacity-30"
           onError={(e) => {
-            e.currentTarget.src = "https://ui-avatars.com/api/?name=Artist";
+            e.currentTarget.style.display = "none";
           }}
         />
         <div
           className="absolute inset-0"
           style={{
-            background: `linear-gradient(180deg, ${dominantColor} 0%, rgba(0,0,0,0.92) 80%, #000000 100%)`,
+            background: `radial-gradient(ellipse 85% 60% at 50% 18%, ${dominantColor} 0%, rgba(18,18,18,0.65) 55%, transparent 100%)`,
           }}
         />
       </div>
 
-      {/* ── Sticky/Top Header Section ─────────────────────────────────── */}
+      {/* ── Top Action Row (frosted pills matching app style) ───────── */}
       <div className="relative z-10 flex items-center justify-between w-full">
         <motion.button
-          whileHover={{ scale: 1.05 }}
+          whileHover={{ scale: 1.04 }}
           whileTap={{ scale: 0.95 }}
           onClick={() => navigate(-1)}
-          className="flex items-center gap-2 text-sm font-semibold text-white/50 hover:text-white bg-white/5 hover:bg-white/10 px-4 py-2 rounded-xl backdrop-blur-md transition-all"
+          className="inline-flex items-center gap-2 text-sm font-semibold text-white/80 hover:text-white bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] px-4 py-2 rounded-full backdrop-blur-xl transition-all cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
           Back
         </motion.button>
 
         <div className="hidden sm:flex flex-col items-center max-w-[50%]">
-          <span className="text-xs font-bold uppercase tracking-[0.15em] text-white/30">
-            Playing From Search
+          <span className="text-[11px] font-bold uppercase tracking-[0.15em] text-white/40">
+            Now Viewing
           </span>
           <span className="text-sm font-bold text-white truncate max-w-full">
             {song.title}
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
           <motion.button
-            whileHover={{ scale: 1.1 }}
-            whileTap={{ scale: 0.9 }}
+            whileHover={{ scale: 1.08 }}
+            whileTap={{ scale: 0.92 }}
             onClick={() => toggleLike(song)}
-            className="w-10 h-10 rounded-full flex items-center justify-center bg-white/5 hover:bg-white/10 backdrop-blur-md text-white/60 hover:text-white transition-all"
+            aria-label={isLiked(song.videoId) ? "Unlike song" : "Like song"}
+            className="w-10 h-10 rounded-full flex items-center justify-center bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] backdrop-blur-xl text-white/75 hover:text-white transition-all cursor-pointer"
             style={{ color: isLiked(song.videoId) ? "var(--accent)" : "" }}
           >
             <Heart
-              className="w-5 h-5"
+              className="w-4 h-4"
               fill={isLiked(song.videoId) ? "currentColor" : "none"}
             />
           </motion.button>
           <motion.button
-            whileHover={{ scale: 1.1 }}
-            whileTap={{ scale: 0.9 }}
+            whileHover={{ scale: 1.08 }}
+            whileTap={{ scale: 0.92 }}
             onClick={handleShare}
-            className="w-10 h-10 rounded-full flex items-center justify-center bg-white/5 hover:bg-white/10 backdrop-blur-md text-white/60 hover:text-white transition-all"
+            aria-label="Share song"
+            className="w-10 h-10 rounded-full flex items-center justify-center bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] backdrop-blur-xl text-white/75 hover:text-white transition-all cursor-pointer"
           >
-            <Share2 className="w-5 h-5" />
+            <Share2 className="w-4 h-4" />
           </motion.button>
           <SongContextMenu
             song={song}
-            className="[&>button]:w-10 [&>button]:h-10 [&>button]:rounded-full [&>button]:bg-white/5 [&>button]:hover:bg-white/10 [&>button]:backdrop-blur-md"
+            className="[&>button]:w-10 [&>button]:h-10 [&>button]:rounded-full [&>button]:bg-white/[0.08] [&>button]:hover:bg-white/[0.14] [&>button]:border [&>button]:border-white/[0.12] [&>button]:backdrop-blur-xl"
           />
         </div>
       </div>
 
-      {/* ── Main Hero Section (Large Art + Meta) ─────────────────────────── */}
-      <div className="relative z-10 grid grid-cols-1 md:grid-cols-12 gap-8 md:gap-12 items-center mt-2">
-        {/* Cover Art */}
-        <div className="col-span-1 md:col-span-5 flex justify-center">
-          <motion.div
-            initial={{ scale: 0.95, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
-            className="w-64 h-64 sm:w-72 sm:h-72 md:w-80 md:h-80 rounded-3xl overflow-hidden shadow-2xl"
-            style={{
-              boxShadow: `0 24px 80px rgba(var(--ambient-r),var(--ambient-g),var(--ambient-b),0.35), 0 8px 32px rgba(0,0,0,0.5)`,
-            }}
-          >
-            <img
-              src={song.thumbnail}
-              alt={song.title}
-              className="w-full h-full object-cover select-none"
-              onError={(e) => {
-                e.currentTarget.src = "https://ui-avatars.com/api/?name=Artist";
-              }}
-            />
-          </motion.div>
-        </div>
-
-        {/* Text Info & Controls */}
-        <div className="col-span-1 md:col-span-7 flex flex-col gap-5 text-left">
-          <div className="flex flex-col gap-2">
-            <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-extrabold text-white tracking-tight leading-tight font-outfit">
-              {song.title}
-            </h1>
-            <div className="flex items-center gap-2.5 text-sm text-white/50 font-medium">
-              <span className="text-white/80 hover:text-white transition-colors cursor-pointer font-semibold">
-                {song.artist}
-              </span>
-              <span>•</span>
-              <span>Single</span>
-            </div>
-          </div>
-
-          {/* Interactive Seek Bar */}
-          <div className="w-full mt-2">
-            <InteractiveSeekBar showLabels={true} className="w-full" />
-          </div>
-
-          {/* Player Controls (Shuffle, Back, Play/Pause, Next, Repeat) */}
-          <div className="flex items-center gap-6 mt-1">
-            <motion.button
-              whileHover={{ scale: 1.1 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={toggleShuffle}
-              className="text-white/40 hover:text-white transition-colors"
-              style={{ color: isShuffle ? "var(--accent)" : "" }}
-            >
-              <Shuffle className="w-5 h-5" />
-            </motion.button>
-
-            <motion.button
-              whileHover={{ scale: 1.1 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={playPrevious}
-              className="text-white/70 hover:text-white transition-colors"
-            >
-              <SkipBack className="w-6 h-6 fill-current" />
-            </motion.button>
-
-            <motion.button
-              whileHover={{ scale: 1.08 }}
-              whileTap={{ scale: 0.92 }}
-              onClick={handlePlayMainSong}
-              className="w-16 h-16 rounded-full flex items-center justify-center text-black font-bold"
+      {/* ── Smooth Frosted Glass Play Card ────────────────────────────── */}
+      <div
+        className="relative z-10 rounded-[32px] p-5 sm:p-7 md:p-9"
+        style={{
+          background:
+            "linear-gradient(160deg, rgba(255,255,255,0.055) 0%, rgba(255,255,255,0.02) 100%)",
+          border: "1px solid rgba(255,255,255,0.08)",
+          boxShadow:
+            "inset 0 1px 0 rgba(255,255,255,0.08), 0 24px 64px rgba(0,0,0,0.45)",
+          backdropFilter: "blur(24px)",
+        }}
+      >
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-7 md:gap-10 items-center">
+          {/* Cover Art */}
+          <div className="col-span-1 md:col-span-5 flex justify-center">
+            <motion.div
+              initial={{ scale: 0.96, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+              className="w-56 h-56 sm:w-68 sm:h-68 md:w-76 md:h-76 rounded-[26px] overflow-hidden"
               style={{
-                background: "var(--accent)",
-                boxShadow:
-                  "0 0 24px var(--accent-glow), 0 4px 16px rgba(0,0,0,0.3)",
+                boxShadow: `0 20px 60px rgba(var(--ambient-r),var(--ambient-g),var(--ambient-b),0.32), 0 10px 30px rgba(0,0,0,0.45)`,
+                border: "1px solid rgba(255,255,255,0.10)",
               }}
             >
-              {isCurrentSong && isPlaying ? (
-                <Pause className="w-7 h-7 fill-current" />
-              ) : (
-                <Play className="w-7 h-7 fill-current ml-0.5" />
-              )}
-            </motion.button>
+              <img
+                src={song.thumbnail}
+                alt={song.title}
+                className="w-full h-full object-cover select-none"
+                onError={(e) => {
+                  e.currentTarget.src = "/favicon.png";
+                }}
+              />
+            </motion.div>
+          </div>
 
-            <motion.button
-              whileHover={{ scale: 1.1 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={() => playNext(true)}
-              className="text-white/70 hover:text-white transition-colors"
-            >
-              <SkipForward className="w-6 h-6 fill-current" />
-            </motion.button>
+          {/* Text Info & Centered/Balanced Controls */}
+          <div className="col-span-1 md:col-span-7 flex flex-col gap-5 text-center md:text-left items-center md:items-stretch">
+            <div className="flex flex-col gap-1.5 w-full min-w-0">
+              <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-extrabold text-white tracking-tight leading-tight font-outfit break-words">
+                {song.title}
+              </h1>
+              <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 text-sm text-white/60 font-medium">
+                <span className="text-white/85 hover:text-white transition-colors cursor-pointer font-semibold">
+                  {song.artist}
+                </span>
+                <span>•</span>
+                <span className="text-white/50">{song.album || "Single"}</span>
+              </div>
+            </div>
 
-            <motion.button
-              whileHover={{ scale: 1.1 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={toggleRepeat}
-              className="text-white/40 hover:text-white transition-colors"
-              style={{ color: repeatMode !== "none" ? "var(--accent)" : "" }}
-            >
-              {repeatMode === "one" ? (
-                <Repeat1 className="w-5 h-5" />
-              ) : (
-                <Repeat className="w-5 h-5" />
-              )}
-            </motion.button>
+            {/* Interactive Seek Bar */}
+            <div className="w-full mt-1">
+              <InteractiveSeekBar showLabels={true} className="w-full" />
+            </div>
+
+            {/* Player Controls (Balanced & Centered on Mobile) */}
+            <div className="flex items-center justify-between sm:justify-start sm:gap-7 w-full max-w-[300px] sm:max-w-none mx-auto md:mx-0 pt-1">
+              <motion.button
+                whileHover={{ scale: 1.1 }}
+                whileTap={{ scale: 0.92 }}
+                onClick={toggleShuffle}
+                aria-label="Toggle shuffle"
+                className="p-2 rounded-full text-white/45 hover:text-white transition-colors cursor-pointer"
+                style={{ color: isShuffle ? "var(--accent)" : "" }}
+              >
+                <Shuffle className="w-5 h-5" />
+              </motion.button>
+
+              <motion.button
+                whileHover={{ scale: 1.1 }}
+                whileTap={{ scale: 0.92 }}
+                onClick={playPrevious}
+                aria-label="Previous track"
+                className="p-2 rounded-full text-white/80 hover:text-white transition-colors cursor-pointer"
+              >
+                <SkipBack className="w-6 h-6 fill-current" />
+              </motion.button>
+
+              <motion.button
+                whileHover={{ scale: 1.07 }}
+                whileTap={{ scale: 0.93 }}
+                onClick={handlePlayMainSong}
+                aria-label={isCurrentSong && isPlaying ? "Pause" : "Play"}
+                className="w-15 h-15 sm:w-16 sm:h-16 rounded-full flex items-center justify-center text-black font-bold cursor-pointer shrink-0"
+                style={{
+                  background: "var(--accent)",
+                  boxShadow:
+                    "0 0 28px var(--accent-glow-strong), 0 6px 20px rgba(0,0,0,0.35)",
+                }}
+              >
+                {isCurrentSong && isPlaying ? (
+                  <Pause className="w-6 h-6 sm:w-7 sm:h-7 fill-current" />
+                ) : (
+                  <Play className="w-6 h-6 sm:w-7 sm:h-7 fill-current ml-0.5" />
+                )}
+              </motion.button>
+
+              <motion.button
+                whileHover={{ scale: 1.1 }}
+                whileTap={{ scale: 0.92 }}
+                onClick={() => playNext(true)}
+                aria-label="Next track"
+                className="p-2 rounded-full text-white/80 hover:text-white transition-colors cursor-pointer"
+              >
+                <SkipForward className="w-6 h-6 fill-current" />
+              </motion.button>
+
+              <motion.button
+                whileHover={{ scale: 1.1 }}
+                whileTap={{ scale: 0.92 }}
+                onClick={toggleRepeat}
+                aria-label="Toggle repeat"
+                className="p-2 rounded-full text-white/45 hover:text-white transition-colors cursor-pointer"
+                style={{ color: repeatMode !== "none" ? "var(--accent)" : "" }}
+              >
+                {repeatMode === "one" ? (
+                  <Repeat1 className="w-5 h-5" />
+                ) : (
+                  <Repeat className="w-5 h-5" />
+                )}
+              </motion.button>
+            </div>
           </div>
         </div>
       </div>

@@ -314,16 +314,16 @@ export const Home: React.FC = () => {
     <div className="flex flex-col gap-10 md:gap-12 pb-8">
       {/* ── Spatial Sonic Spotlight Hero ──────────────── */}
       <motion.section
-        initial={{ opacity: 0, y: 20 }}
+        initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-        className="relative rounded-3xl overflow-hidden p-6 sm:p-8 md:p-10 noise-overlay"
+        className="relative rounded-[32px] overflow-hidden p-5 sm:p-8 md:p-10"
         style={{
           background:
-            "linear-gradient(135deg, rgba(255,255,255,0.06) 0%, rgba(255,255,255,0.015) 60%, rgba(0,0,0,0.6) 100%)",
-          border: "1px solid rgba(255,255,255,0.10)",
+            "linear-gradient(155deg, rgba(255,255,255,0.055) 0%, rgba(255,255,255,0.018) 100%)",
+          border: "1px solid rgba(255,255,255,0.07)",
           boxShadow:
-            "inset 0 1px 0 rgba(255,255,255,0.10), 0 24px 64px rgba(0,0,0,0.65)",
+            "inset 0 1px 0 rgba(255,255,255,0.08), 0 20px 56px rgba(0,0,0,0.48)",
         }}
       >
         {spotlightArt && (
@@ -334,9 +334,15 @@ export const Home: React.FC = () => {
             <img
               src={spotlightArt}
               alt=""
-              className="w-full h-full object-cover opacity-25 blur-3xl scale-125 transition-all duration-1000"
+              className="w-full h-full object-cover opacity-22 blur-3xl scale-125 transition-all duration-1000"
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-black/95 via-black/80 to-black/55" />
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  "radial-gradient(ellipse 85% 90% at 80% 45%, rgba(var(--ambient-r),var(--ambient-g),var(--ambient-b),0.14) 0%, rgba(18,18,18,0.72) 60%, rgba(18,18,18,0.88) 100%)",
+              }}
+            />
           </div>
         )}
 
@@ -424,23 +430,24 @@ export const Home: React.FC = () => {
             </div>
           </div>
 
-          {/* Interactive Spotlight Deck */}
+          {/* Interactive Spotlight Listen Deck */}
           <div
             onClick={() => {
               if (spotlightSong) {
                 handlePlaySong(spotlightSong, madeForYouSongs.slice(1));
               }
             }}
-            className="flex-shrink-0 p-4 sm:p-5 rounded-2xl flex items-center gap-4 cursor-pointer group transition-all hover:border-white/25 lg:w-[320px]"
+            className="flex-shrink-0 p-3.5 sm:p-4 rounded-[26px] flex items-center gap-3.5 cursor-pointer group transition-all hover:bg-white/[0.09] lg:w-[320px]"
             style={{
-              background: "rgba(18,18,20,0.78)",
+              background: "rgba(255,255,255,0.06)",
               backdropFilter: "blur(24px)",
+              WebkitBackdropFilter: "blur(24px)",
               border: "1px solid rgba(255,255,255,0.10)",
               boxShadow:
-                "inset 0 1px 0 rgba(255,255,255,0.08), 0 16px 40px rgba(0,0,0,0.5)",
+                "inset 0 1px 0 rgba(255,255,255,0.08), 0 12px 36px rgba(0,0,0,0.35)",
             }}
           >
-            <div className="relative w-20 h-20 rounded-xl overflow-hidden flex-shrink-0 bg-white/5 shadow-lg">
+            <div className="relative w-18 h-18 sm:w-20 sm:h-20 rounded-2xl overflow-hidden flex-shrink-0 bg-white/5 shadow-lg">
               {spotlightArt ? (
                 <img
                   src={spotlightArt}
@@ -516,9 +523,9 @@ export const Home: React.FC = () => {
                 initial="hidden"
                 animate="visible"
                 variants={cardVariants}
-                className="relative group/recent rounded-xl bg-[#181818]/75 border border-white/[0.05] flex items-center"
+                className="relative group/recent rounded-2xl bg-white/[0.04] hover:bg-white/[0.07] border border-white/[0.06] flex items-center overflow-hidden transition-colors"
               >
-                <div className="flex-1 min-w-0">
+                <div className="flex-1 min-w-0 [&>div]:!border-transparent [&>div]:hover:!bg-transparent [&>div]:hover:!border-transparent">
                   <CompactTrackRow
                     song={song}
                     index={i}

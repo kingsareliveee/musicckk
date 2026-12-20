@@ -42,9 +42,11 @@ class AudioEngineClass {
   constructor() {
     this.audio = new Audio();
     this.audio.preload = "auto";
+    this.audio.setAttribute("playsinline", "true");
     this.preloadAudio = new Audio();
     this.preloadAudio.preload = "auto";
     this.preloadAudio.muted = true;
+    this.preloadAudio.setAttribute("playsinline", "true");
 
     // Wire up all native audio events → callbacks & resilience
     this.audio.addEventListener("timeupdate", () => {
@@ -222,7 +224,9 @@ class AudioEngineClass {
           if (resumeTime > 0 && isFinite(resumeTime) && this.audio.duration && resumeTime < this.audio.duration) {
             this.audio.currentTime = resumeTime;
           }
-        } catch {}
+        } catch {
+          /* ignore seek error before metadata ready */
+        }
       };
 
       this.audio.addEventListener("loadedmetadata", applyResumeTime, { once: true });
@@ -240,11 +244,12 @@ class AudioEngineClass {
   async play(): Promise<void> {
     try {
       await this.audio.play();
-    } catch (err: any) {
+    } catch (err: unknown) {
       // AbortError is normal when play() is superseded by rapid skip/pause
-      if (err?.name !== "AbortError") {
-        console.warn("[AudioEngine] Play request failed:", err?.message || err);
-        this.callbacks.onError?.(`Playback failed: ${err?.message || "Error starting playback"}`);
+      const errorObj = err as { name?: string; message?: string } | null;
+      if (errorObj?.name !== "AbortError") {
+        console.warn("[AudioEngine] Play request failed:", errorObj?.message || err);
+        this.callbacks.onError?.(`Playback failed: ${errorObj?.message || "Error starting playback"}`);
       }
     }
   }
@@ -289,7 +294,7 @@ class AudioEngineClass {
       cancelAnimationFrame(this.fadeFrameId);
       this.fadeFrameId = null;
     }
-    if (durationMs <= 0) {
+    if (durationMs <= 0 || (typeof document !== "undefined" && document.hidden)) {
       this.setFadeMultiplier(1);
       return;
     }

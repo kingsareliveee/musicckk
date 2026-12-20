@@ -199,8 +199,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const { autoplay, useHistory, avoidRecent } = useSettingsStore.getState();
     if (!currentSong || !autoplay || isGeneratingQueueLock) return;
 
-    // Trigger proactive recommendation generation when queue drops <= 3
-    if (queue.length <= 3) {
+    // Trigger proactive recommendation generation when queue drops <= 4
+    if (queue.length <= 4) {
       isGeneratingQueueLock = true;
       try {
         const userId = useLibraryStore.getState().user?.id;

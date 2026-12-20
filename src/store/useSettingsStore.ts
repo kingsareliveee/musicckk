@@ -418,18 +418,22 @@ export async function cacheTrackOffline(
   }
 }
 
-export async function getOfflineTrackUrl(videoId: string): Promise<string | null> {
+export async function getOfflineTrackBlob(videoId: string): Promise<Blob | null> {
   if (!("caches" in window)) return null;
   try {
     const cache = await caches.open(OFFLINE_CACHE_NAME);
     const cacheKey = new Request(`https://offline.musick.local/audio/${encodeURIComponent(videoId)}`);
     const match = await cache.match(cacheKey);
     if (!match) return null;
-    const blob = await match.blob();
-    return URL.createObjectURL(blob);
+    return await match.blob();
   } catch {
     return null;
   }
+}
+
+export async function getOfflineTrackUrl(videoId: string): Promise<string | null> {
+  const blob = await getOfflineTrackBlob(videoId);
+  return blob ? URL.createObjectURL(blob) : null;
 }
 
 export async function isTrackCachedOffline(videoId: string): Promise<boolean> {

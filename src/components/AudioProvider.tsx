@@ -32,7 +32,11 @@ const resolvedStreamCache = new Map<string, string>();
 const inFlightPreResolves = new Set<string>();
 
 function isCatalogPreviewSong(videoId: string): boolean {
-  return videoId.startsWith("itunes-") || videoId.startsWith("deezer-");
+  return (
+    videoId.startsWith("itunes-") ||
+    videoId.startsWith("deezer-") ||
+    videoId.startsWith("sp-")
+  );
 }
 
 function getStreamCacheKey(videoId: string, audioQuality: string): string {

@@ -1,9 +1,9 @@
 /**
  * Netlify Function: spotify-playlist
  *
- * Fetches a public Spotify playlist's embed metadata (`__NEXT_DATA__`) server-side
- * without requiring Spotify OAuth credentials, returning the playlist title, cover image,
- * and full embed tracklist (title, artist, durationMs, previewUrl) for client matching.
+ * Fetches a public Spotify playlist's metadata & COMPLETE tracklist (bypassing the
+ * 100-track embed cap by paginating Spotify's Pathfinder `fetchPlaylist` API using
+ * the public embed `accessToken`, with `__NEXT_DATA__` embed fallback).
  */
 
 const ALLOWED_ORIGINS = [
@@ -12,6 +12,18 @@ const ALLOWED_ORIGINS = [
   "http://localhost:8888",
   "http://localhost:4173",
 ];
+
+const PATHFINDER_URL = "https://api-partner.spotify.com/pathfinder/v1/query";
+const FETCH_PLAYLIST_HASH =
+  "b39f62e9b566aa849b1780927de1450f47e02c54abf1e66e513f96e849591e41";
+const PAGE_LIMIT = 250;
+const MAX_PLAYLIST_TRACKS = 2500;
+
+const BROWSER_HEADERS = {
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+  "Accept-Language": "en-US,en;q=0.9",
+};
 
 function getCorsHeaders(origin) {
   const allowedOrigin =
@@ -40,46 +52,191 @@ export function extractSpotifyPlaylistId(input) {
   return null;
 }
 
+function cleanText(val) {
+  return String(val || "").replace(/\u00a0/g, " ").trim();
+}
+
+function extractEmbedToken(html) {
+  const match = html.match(/"accessToken":"([^"]+)"/);
+  return match?.[1] || null;
+}
+
 export function parseSpotifyEmbedHtml(html, fallbackId) {
   const marker = '<script id="__NEXT_DATA__" type="application/json">';
   const startIdx = html.indexOf(marker);
-  if (startIdx === -1) {
-    return null;
-  }
+  if (startIdx === -1) return null;
   const endIdx = html.indexOf("</script>", startIdx + marker.length);
-  if (endIdx === -1) {
-    return null;
-  }
+  if (endIdx === -1) return null;
 
   const nextData = JSON.parse(html.slice(startIdx + marker.length, endIdx));
   const entity = nextData?.props?.pageProps?.state?.data?.entity;
-  if (!entity || !Array.isArray(entity.trackList)) {
-    return null;
-  }
+  if (!entity || !Array.isArray(entity.trackList)) return null;
 
   const coverSources = entity.coverArt?.sources || [];
   const visualImages = entity.visualIdentity?.image || [];
   const coverUrl =
-    coverSources[0]?.url ||
-    visualImages[visualImages.length - 1]?.url ||
-    "";
+    coverSources[0]?.url || visualImages[visualImages.length - 1]?.url || "";
 
   const tracks = entity.trackList
     .filter((t) => t && t.title)
     .map((t, index) => ({
       index,
       spotifyUri: t.uri || "",
-      title: String(t.title).replace(/\u00a0/g, " ").trim(),
-      artist: String(t.subtitle || "").replace(/\u00a0/g, " ").trim(),
+      title: cleanText(t.title),
+      artist: cleanText(t.subtitle),
       durationMs: Number(t.duration) || 0,
       previewUrl: t.audioPreview?.url || "",
+      coverUrl: "",
     }));
 
   return {
     id: entity.id || fallbackId,
-    title: String(entity.title || entity.name || `Spotify Playlist`).replace(/\u00a0/g, " ").trim(),
+    title: cleanText(entity.title || entity.name || "Spotify Playlist"),
     coverUrl,
     tracks,
+  };
+}
+
+async function fetchPathfinderPage(playlistId, accessToken, offset, limit) {
+  const variables = encodeURIComponent(
+    JSON.stringify({
+      uri: `spotify:playlist:${playlistId}`,
+      offset,
+      limit,
+      enableWatchFeedEntrypoint: false,
+    })
+  );
+  const extensions = encodeURIComponent(
+    JSON.stringify({
+      persistedQuery: {
+        version: 1,
+        sha256Hash: FETCH_PLAYLIST_HASH,
+      },
+    })
+  );
+
+  const res = await fetch(
+    `${PATHFINDER_URL}?operationName=fetchPlaylist&variables=${variables}&extensions=${extensions}`,
+    {
+      headers: {
+        ...BROWSER_HEADERS,
+        Authorization: `Bearer ${accessToken}`,
+      },
+      signal: AbortSignal.timeout(8000),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`Pathfinder HTTP ${res.status}`);
+  }
+  const json = await res.json();
+  const pl = json?.data?.playlistV2;
+  if (!pl?.content || !Array.isArray(pl.content.items)) {
+    throw new Error("Unexpected Pathfinder playlist payload");
+  }
+  return pl;
+}
+
+function mapPathfinderItems(items, startIndex = 0) {
+  const mapped = [];
+  for (let i = 0; i < items.length; i++) {
+    const data = items[i]?.itemV2?.data;
+    if (!data || !data.name) continue;
+    const trackArtists = Array.isArray(data.artists?.items)
+      ? data.artists.items
+      : Array.isArray(data.albumOfTrack?.artists?.items)
+        ? data.albumOfTrack.artists.items
+        : [];
+    const artistNames = trackArtists
+      .map((a) => cleanText(a?.profile?.name))
+      .filter(Boolean)
+      .join(", ");
+
+    const albumCovers = data.albumOfTrack?.coverArt?.sources || [];
+    const trackCover =
+      albumCovers[0]?.url || albumCovers[albumCovers.length - 1]?.url || "";
+
+    mapped.push({
+      index: startIndex + mapped.length,
+      spotifyUri: data.uri || "",
+      title: cleanText(data.name),
+      artist: artistNames,
+      durationMs: Number(data.trackDuration?.totalMilliseconds) || 0,
+      previewUrl: "",
+      coverUrl: trackCover,
+    });
+  }
+  return mapped;
+}
+
+async function fetchFullTracksViaPathfinder(playlistId, accessToken, embedFallback) {
+  const firstPage = await fetchPathfinderPage(
+    playlistId,
+    accessToken,
+    0,
+    PAGE_LIMIT
+  );
+
+  const totalCount = Math.min(
+    Number(firstPage.content.totalCount) || firstPage.content.items.length,
+    MAX_PLAYLIST_TRACKS
+  );
+  const plTitle = cleanText(firstPage.name || embedFallback?.title || "Spotify Playlist");
+  const plCover =
+    firstPage.images?.items?.[0]?.sources?.[0]?.url ||
+    embedFallback?.coverUrl ||
+    "";
+
+  const previewByUri = new Map();
+  if (embedFallback?.tracks) {
+    for (const t of embedFallback.tracks) {
+      if (t.spotifyUri && t.previewUrl) {
+        previewByUri.set(t.spotifyUri, t.previewUrl);
+      }
+    }
+  }
+
+  let allTracks = mapPathfinderItems(firstPage.content.items, 0);
+
+  if (totalCount > PAGE_LIMIT) {
+    const remainingOffsets = [];
+    for (let offset = PAGE_LIMIT; offset < totalCount; offset += PAGE_LIMIT) {
+      remainingOffsets.push(offset);
+    }
+
+    // Fetch remaining pages in parallel batches of 4 to stay fast inside function limits
+    const BATCH = 4;
+    for (let i = 0; i < remainingOffsets.length; i += BATCH) {
+      const slice = remainingOffsets.slice(i, i + BATCH);
+      const pages = await Promise.allSettled(
+        slice.map((offset) =>
+          fetchPathfinderPage(playlistId, accessToken, offset, PAGE_LIMIT)
+        )
+      );
+      for (const pageResult of pages) {
+        if (pageResult.status === "fulfilled") {
+          const mapped = mapPathfinderItems(
+            pageResult.value.content.items,
+            allTracks.length
+          );
+          allTracks = allTracks.concat(mapped);
+        }
+      }
+    }
+  }
+
+  if (previewByUri.size > 0) {
+    allTracks = allTracks.map((t) => ({
+      ...t,
+      previewUrl: t.previewUrl || previewByUri.get(t.spotifyUri) || "",
+    }));
+  }
+
+  return {
+    id: playlistId,
+    title: plTitle,
+    coverUrl: plCover,
+    totalCount: Number(firstPage.content.totalCount) || allTracks.length,
+    tracks: allTracks,
   };
 }
 
@@ -93,12 +250,8 @@ export async function fetchSpotifyPlaylistMetadata(rawInput) {
 
   const embedUrl = `https://open.spotify.com/embed/playlist/${encodeURIComponent(playlistId)}`;
   const res = await fetch(embedUrl, {
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-      "Accept-Language": "en-US,en;q=0.9",
-    },
-    signal: AbortSignal.timeout(12000),
+    headers: BROWSER_HEADERS,
+    signal: AbortSignal.timeout(10000),
   });
 
   if (!res.ok) {
@@ -112,8 +265,26 @@ export async function fetchSpotifyPlaylistMetadata(rawInput) {
   }
 
   const html = await res.text();
-  const parsed = parseSpotifyEmbedHtml(html, playlistId);
-  if (!parsed || parsed.tracks.length === 0) {
+  const embedFallback = parseSpotifyEmbedHtml(html, playlistId);
+  const accessToken = extractEmbedToken(html);
+
+  // Use Pathfinder GraphQL pagination first so playlists with >100 songs import completely
+  if (accessToken) {
+    try {
+      const fullPayload = await fetchFullTracksViaPathfinder(
+        playlistId,
+        accessToken,
+        embedFallback
+      );
+      if (fullPayload.tracks.length > 0) {
+        return fullPayload;
+      }
+    } catch {
+      /* fall back seamlessly to embed trackList (up to 100 tracks) */
+    }
+  }
+
+  if (!embedFallback || embedFallback.tracks.length === 0) {
     const err = new Error(
       "Could not extract tracks. Make sure the Spotify playlist is public and contains songs."
     );
@@ -121,7 +292,10 @@ export async function fetchSpotifyPlaylistMetadata(rawInput) {
     throw err;
   }
 
-  return parsed;
+  return {
+    ...embedFallback,
+    totalCount: embedFallback.tracks.length,
+  };
 }
 
 export const handler = async (event) => {
@@ -132,7 +306,8 @@ export const handler = async (event) => {
     return { statusCode: 204, headers: corsHeaders, body: "" };
   }
 
-  let input = event.queryStringParameters?.id || event.queryStringParameters?.url || "";
+  let input =
+    event.queryStringParameters?.id || event.queryStringParameters?.url || "";
   if (!input && event.httpMethod === "POST" && event.body) {
     try {
       const body = JSON.parse(event.body);

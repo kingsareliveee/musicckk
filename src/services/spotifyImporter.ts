@@ -10,12 +10,14 @@ export interface SpotifyExtractedTrack {
   artist: string;
   durationMs: number;
   previewUrl?: string;
+  coverUrl?: string;
 }
 
 export interface SpotifyPlaylistPayload {
   id: string;
   title: string;
   coverUrl: string;
+  totalCount?: number;
   tracks: SpotifyExtractedTrack[];
 }
 
@@ -121,11 +123,11 @@ export async function fetchSpotifyPlaylistData(
     throw new Error("Paste a valid Spotify playlist URL or playlist ID");
   }
 
-  // 1. Primary: Server-side Netlify function / Vite dev middleware
+  // 1. Primary: Server-side Netlify function / Vite dev middleware (supports full pagination >100 songs)
   try {
     const res = await fetch(
       `/.netlify/functions/spotify-playlist?id=${encodeURIComponent(playlistId)}`,
-      { signal: AbortSignal.timeout(12000) }
+      { signal: AbortSignal.timeout(18000) }
     );
     const json = (await res.json().catch(() => null)) as
       | (SpotifyPlaylistPayload & { error?: string })
@@ -252,10 +254,12 @@ async function resolveTrackToMusickSong(
     }
   }
 
+  const artFallback = track.coverUrl || fallbackCover;
+
   if (bestJio && bestJio.score >= 52) {
     return {
       ...bestJio.song,
-      thumbnail: bestJio.song.thumbnail || fallbackCover,
+      thumbnail: bestJio.song.thumbnail || artFallback,
     };
   }
 
@@ -287,7 +291,7 @@ async function resolveTrackToMusickSong(
               dz.album?.cover_big ||
               dz.album?.cover_medium ||
               dz.artist?.picture_medium ||
-              fallbackCover,
+              artFallback,
             streamUrl: dz.preview,
             previewUrl: dz.preview,
             provider: "deezer",
@@ -315,7 +319,7 @@ async function resolveTrackToMusickSong(
       title: track.title,
       artist: track.artist || "Unknown Artist",
       duration: formatDurationSeconds(Math.round(track.durationMs / 1000)),
-      thumbnail: fallbackCover || "/favicon.png",
+      thumbnail: artFallback || "/favicon.png",
       streamUrl: track.previewUrl,
       previewUrl: track.previewUrl,
       provider: "spotify-preview",
@@ -351,7 +355,7 @@ export async function importSpotifyPlaylistToSongs(
     total,
   });
 
-  const CONCURRENCY = 5;
+  const CONCURRENCY = 8;
   const resolvedList: Array<Song | null> = new Array(total).fill(null);
   let processed = 0;
   let matched = 0;

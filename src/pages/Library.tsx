@@ -135,6 +135,28 @@ export const Library: React.FC = () => {
     };
 
     loadLocalLibraryData();
+
+    const handleTopTracksUpdated = () => {
+      try {
+        const localTopTracks = JSON.parse(localStorage.getItem("musick-top-tracks") || "[]");
+        const sortedTopTracks = localTopTracks
+          .map((t: any) => ({
+            id: t.id || t.video_id,
+            video_id: t.video_id,
+            title: t.title,
+            artist: t.artist,
+            thumbnail: t.thumbnail,
+            play_count: t.play_count || 1,
+          }))
+          .sort((a: any, b: any) => b.play_count - a.play_count);
+        setTopTracksList(sortedTopTracks);
+      } catch {}
+    };
+
+    window.addEventListener("musick-top-tracks-updated", handleTopTracksUpdated);
+    return () => {
+      window.removeEventListener("musick-top-tracks-updated", handleTopTracksUpdated);
+    };
   }, []);
 
   const likedList = Object.values(likedSongs);

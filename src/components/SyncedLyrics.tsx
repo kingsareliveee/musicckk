@@ -178,14 +178,18 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
           if (wantsTranslation) {
             setTranslating(true);
             try {
+              const safeSongId = song.videoId?.trim() || `${song.title}_${song.artist}`;
               const translationRes = await translateLyricsToEnglish(
-                song.videoId,
+                safeSongId,
                 res.syncedLyrics,
                 res.plainLyrics
               );
 
               if (!isMounted) return;
 
+              if (translationRes.failed) {
+                setTranslationError(true);
+              }
               if (res.isSynced && translationRes.syncedTranslated && translationRes.syncedTranslated.length > 0) {
                 setSyncedLines(translationRes.syncedTranslated);
                 syncedLinesRef.current = translationRes.syncedTranslated;
@@ -491,9 +495,10 @@ export const SyncedLyrics: React.FC<SyncedLyricsProps> = ({ song, isCurrentSong 
                 return (
                   <div key={idx} className="flex flex-col gap-0.5">
                     <p className="text-base font-semibold text-white/80">{origLine}</p>
-                    {transLine && transLine !== origLine && (
-                      <p className="text-sm text-white/40">{transLine}</p>
-                    )}
+                    {transLine &&
+                      transLine.trim().toLowerCase() !== origLine.trim().toLowerCase() && (
+                        <p className="text-sm text-white/40">{transLine}</p>
+                      )}
                   </div>
                 );
               })}

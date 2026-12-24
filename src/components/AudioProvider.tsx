@@ -100,11 +100,15 @@ function updateMediaSessionPosition(duration: number, position: number) {
   }
 }
 
+const LISTEN_THRESHOLD_SECONDS = 30;
+
 interface ListenSession {
   videoId: string;
   song: Song;
   startedAt: number;
   accumulatedSeconds: number;
+  lastAudioTime: number | null;
+  lastTickMs: number | null;
   committed: boolean;
   completedEventLogged?: boolean;
 }
@@ -114,26 +118,34 @@ async function maybeCommitHistory(
   session: ListenSession,
   totalDurationSeconds: number,
   userId: string | null,
+  logPlay: (song: Song) => void | Promise<void>,
 ): Promise<void> {
   const { listeningHistory } = useSettingsStore.getState();
-  if (!listeningHistory) return;
 
-  if (!session.completedEventLogged && totalDurationSeconds > 0 && session.accumulatedSeconds >= totalDurationSeconds * 0.8) {
+  if (
+    listeningHistory &&
+    !session.completedEventLogged &&
+    totalDurationSeconds > 0 &&
+    session.accumulatedSeconds >= totalDurationSeconds * 0.8
+  ) {
     session.completedEventLogged = true;
     logUserEvent("play_completed", session.song.title, session.song.artist);
   }
+
   if (session.committed) return;
-  const { accumulatedSeconds } = session;
-  const threshold50pct = totalDurationSeconds > 0 ? totalDurationSeconds * 0.5 : Infinity;
-  const metThreshold = accumulatedSeconds >= 30 || accumulatedSeconds >= threshold50pct;
-  if (!metThreshold) return;
+  if (session.accumulatedSeconds < LISTEN_THRESHOLD_SECONDS) return;
 
   session.committed = true;
 
+  // Add to Recently Played & increment Top Tracks only after 30s of real listening
+  await Promise.resolve(logPlay(session.song));
+
+  if (!listeningHistory) return;
+
   if (userId) {
-    await upsertListeningHistory(userId, session.song, Math.round(accumulatedSeconds), totalDurationSeconds);
+    await upsertListeningHistory(userId, session.song, Math.round(session.accumulatedSeconds), totalDurationSeconds);
   } else {
-    guestUpsert(session.song, Math.round(accumulatedSeconds));
+    guestUpsert(session.song, Math.round(session.accumulatedSeconds));
   }
 }
 
@@ -248,11 +260,32 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
         }
 
         if (currentListenSession) {
-          currentListenSession.accumulatedSeconds = Math.max(
-            currentListenSession.accumulatedSeconds,
-            time
-          );
+          const nowMs = Date.now();
           if (
+            currentListenSession.lastAudioTime !== null &&
+            currentListenSession.lastTickMs !== null
+          ) {
+            const audioDelta = time - currentListenSession.lastAudioTime;
+            const wallDelta = (nowMs - currentListenSession.lastTickMs) / 1000;
+            // Count only real forward playback matching elapsed wall time (ignores seeks & pauses)
+            if (audioDelta > 0 && audioDelta <= Math.max(wallDelta + 1.5, 2.5)) {
+              currentListenSession.accumulatedSeconds += audioDelta;
+            }
+          }
+          currentListenSession.lastAudioTime = time;
+          currentListenSession.lastTickMs = nowMs;
+
+          if (
+            !currentListenSession.committed &&
+            currentListenSession.accumulatedSeconds >= LISTEN_THRESHOLD_SECONDS
+          ) {
+            maybeCommitHistory(
+              currentListenSession,
+              totalDur,
+              userRef.current,
+              logPlayRef.current
+            ).catch(console.error);
+          } else if (
             listeningHistory &&
             !currentListenSession.completedEventLogged &&
             totalDur > 0 &&
@@ -313,8 +346,12 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
         recoveryAttemptCount = 0;
         if (currentListenSession && !currentListenSession.committed) {
           const totalDur = storeRef.current.duration || 0;
-          currentListenSession.accumulatedSeconds = totalDur;
-          maybeCommitHistory(currentListenSession, totalDur, userRef.current).catch(console.error);
+          maybeCommitHistory(
+            currentListenSession,
+            totalDur,
+            userRef.current,
+            logPlayRef.current
+          ).catch(console.error);
         }
 
         const settings = useSettingsStore.getState();
@@ -327,6 +364,15 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
 
         // Repeat One: loop synchronously in the ended handler tick to preserve mobile audio focus
         if (storeRef.current.repeatMode === "one" && storeRef.current.currentSong) {
+          currentListenSession = {
+            videoId: storeRef.current.currentSong.videoId,
+            song: storeRef.current.currentSong,
+            startedAt: Date.now(),
+            accumulatedSeconds: 0,
+            lastAudioTime: null,
+            lastTickMs: null,
+            committed: false,
+          };
           audioEngine.seek(0);
           storeRef.current.setCurrentTime(0);
           storeRef.current.setIsPlaying(true);
@@ -349,6 +395,10 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       },
       onPause: () => {
+        if (currentListenSession) {
+          currentListenSession.lastAudioTime = null;
+          currentListenSession.lastTickMs = null;
+        }
         if (storeRef.current.isPlaying && !audioEngine.isSeeking()) {
           storeRef.current.setIsPlaying(false);
         }
@@ -593,10 +643,10 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
         song: { ...song, streamUrl },
         startedAt: Date.now(),
         accumulatedSeconds: 0,
+        lastAudioTime: null,
+        lastTickMs: null,
         committed: false,
       };
-
-      logPlayRef.current({ ...song, streamUrl });
     };
 
     const resolveAndStartAsync = (song: Song, loadToken: number, errorLabel: string) => {
@@ -640,7 +690,12 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({
 
       if (prevSong && currentListenSession && currentListenSession.videoId === prevSong.videoId) {
         const totalDur = storeRef.current.duration || 0;
-        maybeCommitHistory(currentListenSession, totalDur, userRef.current).catch(console.error);
+        maybeCommitHistory(
+          currentListenSession,
+          totalDur,
+          userRef.current,
+          logPlayRef.current
+        ).catch(console.error);
       }
 
       prevSong = song;

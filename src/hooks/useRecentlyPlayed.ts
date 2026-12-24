@@ -49,12 +49,8 @@ export const useRecentlyPlayed = () => {
 
   const logPlay = async (song: Song) => {
     if (!song) return;
-    if (!useSettingsStore.getState().recentlyPlayed) return;
     const vid = song.videoId || (song as unknown as { id?: string }).id;
     if (!vid) return;
-
-    const currentHead = useLibraryStore.getState().recentlyPlayed[0];
-    if (currentHead && currentHead.videoId === vid) return;
 
     const songWithId: Song = {
       ...song,
@@ -63,10 +59,12 @@ export const useRecentlyPlayed = () => {
       providerSongId: vid,
     };
 
-    addRecentlyPlayed(songWithId);
-    saveRecentlyPlayed(useLibraryStore.getState().recentlyPlayed);
+    if (useSettingsStore.getState().recentlyPlayed) {
+      addRecentlyPlayed(songWithId);
+      saveRecentlyPlayed(useLibraryStore.getState().recentlyPlayed);
+    }
 
-    // Track top tracks locally
+    // Track top tracks locally (incremented once per >=30s listen session)
     try {
       const topTracks = JSON.parse(
         localStorage.getItem("musick-top-tracks") || "[]"
@@ -76,6 +74,9 @@ export const useRecentlyPlayed = () => {
       );
       if (idx !== -1) {
         topTracks[idx].play_count += 1;
+        if (song.thumbnail) topTracks[idx].thumbnail = song.thumbnail;
+        if (song.title) topTracks[idx].title = song.title;
+        if (song.artist) topTracks[idx].artist = song.artist;
       } else {
         topTracks.push({
           id: vid,
@@ -88,6 +89,7 @@ export const useRecentlyPlayed = () => {
         });
       }
       localStorage.setItem("musick-top-tracks", JSON.stringify(topTracks));
+      window.dispatchEvent(new Event("musick-top-tracks-updated"));
     } catch {
       /* ignore */
     }
